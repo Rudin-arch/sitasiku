@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="SitasiKu — daftar pustaka APA 7 dan IEEE sesuai pedoman, gratis dan tersimpan di browser Anda.">
+  <title>SitasiKu — Daftar Pustaka Sesuai Pedoman</title>
+  <link rel="icon" type="image/svg+xml" href="/icon.svg">
+  <link rel="stylesheet" href="/css/style.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <header class="top"><div class="wrap"><a class="brand" href="/">SitasiKu<span class="brand-mark">.</span></a><span class="top-note">Daftar pustaka, tanpa ribet.</span><a href="#bantuan">Panduan singkat ↗</a></div></header>
+  <main class="wrap">
+    <section class="hero"><div class="eyebrow">GRATIS · TANPA LOGIN · DATA DI PERANGKAT ANDA</div><h1>Daftar pustaka yang <em>rapi</em>,<br>sesuai pedoman Anda.</h1><p>Tambahkan sumber, cek hasilnya langsung, lalu salin ke Word atau unduh PDF. Periksa kembali dengan pedoman kampus Anda.</p></section>
+    <div id="notice" class="notice" role="status" aria-live="polite" hidden></div>
+    <div id="corrupt-actions" class="notice warn" hidden><p>Data tersimpan tidak bisa dibaca. Unduh salinan mentah sebelum memulai lagi.</p><button id="download-corrupt" type="button" class="secondary">Unduh data rusak</button> <button id="clear-corrupt" type="button" class="secondary">Mulai daftar baru</button></div>
+    <div id="backup-reminder" class="notice warn" hidden><span>Daftar hanya ada di browser ini. Cadangkan supaya tidak hilang; Safari dapat menghapus data situs yang lama tidak dibuka.</span> <button id="backup-now" type="button" class="secondary">Cadangkan</button> <button id="backup-later" type="button" class="text-button">Nanti</button></div>
+    <section class="settings-panel" aria-label="Pengaturan gaya">
+      <label>Profil pedoman <select id="profile"><option value="umum-indonesia">Umum Indonesia (APA 7)</option><option value="umum-indonesia-ieee">Umum Indonesia (IEEE)</option><option value="internasional-apa7">Internasional (APA 7)</option><option value="internasional-ieee">Internasional (IEEE)</option><option value="none">Tanpa profil</option><option value="custom">Profil saya</option></select></label>
+      <label>Gaya sitasi <select id="style"><option value="apa7">APA (edisi 7)</option><option value="ieee">IEEE</option></select></label>
+      <label>Istilah <select id="language"><option value="id">Indonesia</option><option value="en">English</option></select></label>
+      <button id="customize" type="button" class="text-button">Sesuaikan profil ↗</button>
+      <p class="profile-info" id="profile-info"></p>
+    </section>
+    <div class="workspace">
+      <section class="card editor" aria-labelledby="form-heading">
+        <div class="section-heading"><div><span class="eyebrow">01 / MASUKAN</span><h2 id="form-heading">Tambah sumber</h2></div><span class="step-icon">✳</span></div>
+        <div class="doi-box"><label for="doi-search">Punya DOI? Cari data otomatis</label><div class="inline"><input id="doi-search" type="text" placeholder="10.1234/contoh atau tautan DOI"><button id="find-doi" type="button" class="secondary">Cari DOI</button></div><small>DOI dikirim ke Crossref hanya saat Anda menekan Cari. Periksa data sebelum menyimpan.</small></div>
+        <form id="reference-form" novalidate>
+          <label for="type">Jenis sumber</label><select id="type" name="type"><option value="book">Buku</option><option value="journal">Artikel jurnal</option><option value="website">Halaman website</option><option value="thesis">Skripsi / tesis / disertasi</option><option value="regulation">Peraturan perundang-undangan</option></select>
+          <div id="author-section"><div class="field-head"><label>Penulis</label><span class="subtle">Pilih “Satu nama” jika tidak ada nama belakang.</span></div><div id="authors"></div><button id="add-author" type="button" class="text-button" aria-describedby="error-authors">+ Tambah penulis</button><div id="error-authors" class="error"></div></div>
+          <div id="fields"></div>
+          <div class="preview-box"><span class="eyebrow">PRATINJAU LANGSUNG</span><div id="live-preview" class="reference-text" aria-live="polite"></div><small id="live-warning"></small></div>
+          <div class="form-actions"><button id="save" type="submit" class="primary">Tambahkan ke daftar <span>→</span></button><button id="cancel-edit" type="button" class="secondary" hidden>Batal edit</button></div>
+        </form>
+      </section>
+      <section class="card library" aria-labelledby="list-heading">
+        <h2 id="print-title" hidden></h2>
+        <div class="section-heading"><div><span class="eyebrow">02 / HASIL</span><h2 id="list-heading">Daftar pustaka <span id="count" class="count">0</span></h2></div><span class="step-icon">↗</span></div>
+        <p id="empty" class="empty">Belum ada referensi. Isi form untuk menambahkan yang pertama.</p>
+        <div id="list" class="reference-list"></div>
+        <div class="output-actions"><button id="copy-all" type="button" class="primary" disabled>Salin ke Word</button><button id="pdf" type="button" class="secondary" disabled>Unduh PDF</button><button id="print" type="button" class="secondary" disabled>Cetak lewat browser</button></div>
+        <p class="subtle">Cek kembali dengan pedoman kampus Anda.</p>
+        <div id="manual-copy" class="manual-copy" tabindex="0" hidden></div>
+      </section>
+    </div>
+    <section class="lower-grid">
+      <div class="card"><span class="eyebrow">03 / KEAMANAN DATA</span><h2>Data Anda, kendali Anda.</h2><p>Daftar hanya tersimpan di browser ini. Cadangkan file JSON secara berkala, terutama bila menggunakan Safari atau berpindah perangkat.</p><div class="inline"><button id="backup" type="button" class="secondary">Unduh cadangan</button><label class="file-button secondary">Pulihkan cadangan<input id="restore" type="file" accept=".json,application/json"></label></div></div>
+      <div class="card" id="bantuan"><span class="eyebrow">04 / PANDUAN</span><h2>Sebelum dikumpulkan</h2><ul><li>Gunakan satu gaya secara konsisten dan ikuti pedoman kampus.</li><li>Setiap kutipan di teks harus ada di daftar pustaka.</li><li>Periksa nama, tahun, DOI, URL, dan status peraturan.</li><li>Kutipan langsung harus menyebut halaman atau pasal.</li></ul><p><a href="/pedoman.html">Baca panduan singkat →</a></p></div>
+    </section>
+  </main>
+  <dialog id="custom-dialog"><div class="dialog-content"><h2>Sesuaikan profil saya</h2><p>Perubahan ini tersimpan di browser dan ikut file cadangan.</p><label>Penghubung dalam kurung <select id="setting-and"><option value="&">&amp;</option><option value="dan">dan</option></select></label><label>Penulis selanjutnya <select id="setting-etal"><option value="dkk.">dkk.</option><option value="et al.">et al.</option></select></label><label>Koma sebelum dkk. <select id="setting-etal-comma"><option value="false">Tidak</option><option value="true">Ya</option></select></label><label>Peraturan <select id="setting-placement"><option value="mixed">Dicampur</option><option value="separate">Dipisah</option></select></label><label>Penulis peraturan <select id="setting-law-author"><option value="">Tanpa penulis</option><option value="Republik Indonesia">Republik Indonesia</option></select></label><label>Judul daftar <input id="setting-title" maxlength="100"></label><fieldset><legend>PDF</legend><label>Kertas <select id="pdf-paper"><option value="a4">A4</option><option value="letter">Letter</option><option value="f4">F4</option></select></label><label>Margin atas / kiri / kanan / bawah (cm) <span class="inline"><input id="pdf-top" type="number" min="1" max="6" step=".01"><input id="pdf-left" type="number" min="1" max="6" step=".01"><input id="pdf-right" type="number" min="1" max="6" step=".01"><input id="pdf-bottom" type="number" min="1" max="6" step=".01"></span></label><label>Ukuran huruf <select id="pdf-font"><option value="11">11 pt</option><option value="12">12 pt</option></select></label><label>Spasi <select id="pdf-spacing"><option value="1">1</option><option value="1.5">1,5</option><option value="2">2</option></select></label><label>Antarentri <select id="pdf-gap"><option value="0">0 pt</option><option value="6">6 pt</option><option value="12">12 pt</option></select></label><label>Nomor halaman dimulai <input id="pdf-page" type="number" min="0" max="999" value="1"><small>0 = tanpa nomor</small></label></fieldset><div class="inline"><button id="save-custom" class="primary" type="button">Simpan profil</button><button id="reset-custom" class="secondary" type="button">Kembalikan bawaan</button><button id="close-custom" class="secondary" type="button">Tutup</button></div></div></dialog>
+  <dialog id="cite-dialog"><div class="dialog-content"><h2>Kutipan dalam teks</h2><label>Halaman atau pasal (opsional)<input id="cite-locator" placeholder="5 atau 5–9"></label><p class="eyebrow">DALAM KURUNG</p><p id="cite-parenthetical" class="citation-preview"></p><button id="copy-parenthetical" type="button" class="secondary">Salin kutipan</button><p class="eyebrow">NARATIF</p><p id="cite-narrative" class="citation-preview"></p><button id="copy-narrative" type="button" class="secondary">Salin naratif</button><div><button id="close-cite" type="button" class="text-button">Tutup</button></div></div></dialog>
+  <footer class="wrap"><span>SitasiKu · Terbuka, tanpa akun.</span><span>Pedoman kampus selalu menang.</span></footer>
+</body>
+</html>
