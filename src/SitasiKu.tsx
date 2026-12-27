@@ -221,6 +221,15 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false)
   const [authBusy, setAuthBusy] = useState(false)
   const [driveBusy, setDriveBusy] = useState(false)
+  // Keep Google's short-lived provider token in memory only. Supabase can
+  // refresh its own session without refreshing the Google Drive token.
+  const driveAccess = useRef<{ token: string; expiresAt: number } | null>(
+    (() => {
+      const hash = new URLSearchParams(window.location.hash.slice(1))
+      const token = hash.get('provider_token')
+      return token ? { token, expiresAt: Date.now() + 50 * 60_000 } : null
+    })(),
+  )
   const [demoDialog, setDemoDialog] = useState<'clear' | 'account' | null>(null)
   const [pendingKind, setPendingKind] = useState<Kind | null>(null)
   const [mobile, setMobile] = useState(false)
@@ -267,6 +276,7 @@ export default function App() {
     void supabase.auth.getSession().then(({ data, error }) => {
       if (!active) return
       setUser(data.session?.user ?? null)
+      if (data.session?.provider_token) driveAccess.current = { token: data.session.provider_token, expiresAt: Date.now() + 50 * 60_000 }
       setAuthReady(true)
       if (error) setToast(t('Status login Google tidak dapat dimuat. Coba segarkan halaman.', 'Could not load Google sign-in status. Please refresh the page.'))
     }).catch(() => {
@@ -276,6 +286,8 @@ export default function App() {
     })
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null)
+      if (session?.provider_token) driveAccess.current = { token: session.provider_token, expiresAt: Date.now() + 50 * 60_000 }
+      if (!session) driveAccess.current = null
       setAuthReady(true)
     })
     return () => {
@@ -351,6 +363,7 @@ export default function App() {
     try {
       const { error } = await supabase.auth.signOut()
       if (error) throw error
+      driveAccess.current = null
       closeDemo()
       setToast(t('Anda sudah keluar.', 'You are signed out.'))
     } catch {
@@ -379,6 +392,7 @@ export default function App() {
   }
   const driveToken = async () => {
     if (!supabase) return null
+    if (driveAccess.current && driveAccess.current.expiresAt > Date.now()) return driveAccess.current.token
     const { data } = await supabase.auth.getSession()
     return data.session?.provider_token ?? null
   }
