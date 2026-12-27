@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import type { User } from '@supabase/supabase-js'
 import { apaInText, blank, citationParts, getAuthors, kinds, maxNumber, normalizeDoi, plainCitation, restoreRefs, validDoi, validUrl, type Author, type Kind, type Ref, type Style } from './citations'
+import { supabase } from './supabase'
 
 const paths = {
   logo: 'M12 7v14M3 18V4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v14h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3z',
@@ -30,7 +32,6 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
 }
 
 type Page = 'home' | 'dashboard' | 'references' | 'doi' | 'bibliography' | 'citation' | 'settings' | 'form' | 'profiles'
-type DriveState = 'idle' | 'syncing' | 'synced' | 'offline' | 'failed' | 'conflict' | 'revoked'
 type Translator = (id: string, en: string) => string
 const sources: Record<Kind, { label: [string, string]; icon: IconName; color: string }> = {
   book: { label: ['Buku', 'Book'], icon: 'book', color: 'bg-violet-100 text-violet-800' },
@@ -105,26 +106,10 @@ function GoogleMark() {
   return <svg aria-hidden="true" viewBox="0 0 48 48" className="size-5 shrink-0"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.1v5h6.6c3.8-3.5 6.1-8.6 6.1-14.8Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5A12.1 12.1 0 0 1 13 27.8H6.2V33A20 20 0 0 0 24 44Z"/><path fill="#FBBC05" d="M13 27.8a12 12 0 0 1 0-7.6V15H6.2a20 20 0 0 0 0 18Z"/><path fill="#EA4335" d="M24 12a10.9 10.9 0 0 1 7.7 3l5.8-5.8A20 20 0 0 0 6.2 15l6.8 5.2A11.9 11.9 0 0 1 24 12Z"/></svg>
 }
 
-function DrivePanel({ t, account, connected, state, onConnect, onDisconnect, onSync, compact = false }: { t: Translator; account: boolean; connected: boolean; state: DriveState; onConnect: () => void; onDisconnect: () => void; onSync: (state: DriveState) => void; compact?: boolean }) {
-  const [scenario, setScenario] = useState<DriveState>('synced')
-  const labels: Record<DriveState, string> = {
-    idle: t('Belum terhubung', 'Not connected'),
-    syncing: t('Menyimpan · simulasi', 'Saving · simulation'),
-    synced: t('Sinkronisasi demo selesai', 'Demo sync complete'),
-    offline: t('Offline · simulasi', 'Offline · simulation'),
-    failed: t('Gagal menyinkronkan · simulasi', 'Sync failed · simulation'),
-    conflict: t('Konflik sinkronisasi · simulasi', 'Sync conflict · simulation'),
-    revoked: t('Izin dicabut · simulasi', 'Permission revoked · simulation'),
-  }
-  const color = state === 'synced' ? 'bg-emerald-100 text-emerald-900' : ['failed', 'offline', 'conflict', 'revoked'].includes(state) ? 'bg-amber-100 text-amber-950' : 'bg-indigo-50 text-indigo-900'
+function DrivePanel({ t }: { t: Translator }) {
   return <section className={`${card} grid gap-3 p-4.5`}>
-    <div className="flex flex-wrap items-center gap-2.5"><span className="grid size-10 place-items-center rounded-xl bg-indigo-100 text-brand"><Icon name="cloud" /></span><h2 className="text-lg font-bold">Google Drive <span className="ml-1 rounded-full bg-indigo-100 px-2 py-1 text-xs text-indigo-800">Demo</span></h2></div>
-    <div role="status"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${color}`}>{labels[state]}</span></div>
-    <p className="text-sm leading-6 text-muted">{t('Ini simulasi. Referensi tetap di browser dan tidak dikirim ke Drive.', 'This is a simulation. References stay in your browser and are not sent to Drive.')}</p>
-    {!compact && account && <p className="text-sm font-semibold text-ink">{t('Akun contoh: Mahasiswa Demo', 'Sample account: Demo Student')}</p>}
-    {state === 'conflict' && <p className="text-sm text-muted">{t('Versi lokal tidak berubah. Ulangi simulasi untuk melanjutkan.', 'Your local version is unchanged. Retry the simulation to continue.')}</p>}
-    {!compact && connected && <label className="grid gap-2 text-sm font-semibold">{t('Skenario sinkronisasi', 'Sync scenario')}<select className={input} value={scenario} onChange={event => setScenario(event.target.value as DriveState)}>{(['synced', 'offline', 'failed', 'conflict', 'revoked'] as const).map(option => <option key={option} value={option}>{labels[option]}</option>)}</select></label>}
-    <div className="flex flex-wrap gap-2">{connected ? <><Button disabled={state === 'syncing'} onClick={() => onSync(compact ? 'synced' : scenario)}>{state === 'synced' ? t('Coba Sinkronisasi', 'Try Sync') : t('Ulangi', 'Retry')}</Button>{!compact && <Button onClick={onDisconnect}>{t('Putuskan', 'Disconnect')}</Button>}</> : <Button onClick={onConnect}>{t('Hubungkan · Demo', 'Connect · Demo')}</Button>}</div>
+    <div className="flex flex-wrap items-center gap-2.5"><span className="grid size-10 place-items-center rounded-xl bg-indigo-100 text-brand"><Icon name="cloud" /></span><h2 className="text-lg font-bold">Google Drive <span className="ml-1 rounded-full bg-amber-100 px-2 py-1 text-xs text-amber-900">{t('Belum tersedia', 'Not connected')}</span></h2></div>
+    <p className="text-sm leading-6 text-muted">{t('Login Google hanya mengautentikasi akun. Referensi tetap tersimpan di browser; sinkronisasi Google Drive belum diaktifkan.', 'Google sign-in only authenticates your account. References stay in this browser; Google Drive sync is not enabled yet.')}</p>
   </section>
 }
 
@@ -230,14 +215,11 @@ export default function App() {
   const [lang, setLang] = useState<'id' | 'en'>('id')
   const [profile, setProfile] = useState('general')
   const [loaded, setLoaded] = useState(false)
-  const [account, setAccount] = useState(false)
-  const [connected, setConnected] = useState(false)
-  const [drive, setDrive] = useState<DriveState>('idle')
-  const [demoDialog, setDemoDialog] = useState<'login' | 'consent' | 'clear' | 'account' | null>(null)
-  const [loginBusy, setLoginBusy] = useState(false)
+  const [user, setUser] = useState<User | null>(null)
+  const [authReady, setAuthReady] = useState(false)
+  const [authBusy, setAuthBusy] = useState(false)
+  const [demoDialog, setDemoDialog] = useState<'clear' | 'account' | null>(null)
   const [pendingKind, setPendingKind] = useState<Kind | null>(null)
-  const driveTimer = useRef<number | undefined>(undefined)
-  const loginTimer = useRef<number | undefined>(undefined)
   const [mobile, setMobile] = useState(false)
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Kind | 'all'>('all')
@@ -258,6 +240,7 @@ export default function App() {
   const t = (id: string, en: string) => lang === 'id' ? id : en
   const kindName = (kind: Kind) => t(...sources[kind].label)
   const closeLabel = t('Tutup', 'Close')
+  const account = Boolean(user)
   const hasForm = page === 'form' || (page === 'doi' && doiFromForm)
   const dirty = hasForm && JSON.stringify(draft) !== JSON.stringify(baseline)
   const leaveMessage = t('Perubahan belum disimpan. Tinggalkan formulir?', 'You have unsaved changes. Leave the form?')
@@ -271,7 +254,31 @@ export default function App() {
     setLang(load('lang', 'id'))
     setProfile(load('profile', 'general'))
     setLoaded(true)
-    return () => { window.clearTimeout(driveTimer.current); window.clearTimeout(loginTimer.current) }
+  }, [])
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true)
+      return
+    }
+    let active = true
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (!active) return
+      setUser(data.session?.user ?? null)
+      setAuthReady(true)
+      if (error) setToast(t('Status login Google tidak dapat dimuat. Coba segarkan halaman.', 'Could not load Google sign-in status. Please refresh the page.'))
+    }).catch(() => {
+      if (!active) return
+      setAuthReady(true)
+      setToast(t('Tidak dapat menghubungi Supabase. Coba lagi saat koneksi tersedia.', 'Could not reach Supabase. Please try again when connected.'))
+    })
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ?? null)
+      setAuthReady(true)
+    })
+    return () => {
+      active = false
+      subscription.unsubscribe()
+    }
   }, [])
   useEffect(() => {
     if (!loaded) return
@@ -315,29 +322,39 @@ export default function App() {
     }
     navigate(next)
   }
-  const syncDemo = (result: DriveState = 'synced') => {
-    window.clearTimeout(driveTimer.current)
-    setDrive('syncing')
-    driveTimer.current = window.setTimeout(() => {
-      const state = navigator.onLine ? result : 'offline'
-      setDrive(state)
-      if (state === 'revoked') setConnected(false)
-    }, 650)
+  const closeDemo = () => setDemoDialog(null)
+  const loginWithGoogle = async () => {
+    if (!supabase) {
+      setToast(t('Login Google belum dikonfigurasi. Admin perlu menambahkan URL dan publishable key Supabase.', 'Google sign-in is not configured. An admin must add the Supabase URL and publishable key.'))
+      return
+    }
+    setAuthBusy(true)
+    try {
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: { redirectTo: `${window.location.origin}${window.location.pathname}${window.location.hash || '#home'}` },
+      })
+      if (error) throw error
+    } catch {
+      setAuthBusy(false)
+      setToast(t('Login Google gagal. Coba lagi atau periksa konfigurasi OAuth.', 'Google sign-in failed. Try again or check the OAuth configuration.'))
+    }
   }
-  const disconnect = () => { window.clearTimeout(driveTimer.current); setConnected(false); setDrive('idle') }
-  const closeDemo = () => { window.clearTimeout(loginTimer.current); setLoginBusy(false); setDemoDialog(null) }
-  const loginDemo = () => {
-    setLoginBusy(true)
-    loginTimer.current = window.setTimeout(() => {
-      setLoginBusy(false)
-      if (!navigator.onLine) { setToast(t('Demo masuk gagal: perangkat sedang offline.', 'Demo sign-in failed: your device is offline.')); setDemoDialog(null); return }
-      setAccount(true)
-      setToast(t('Masuk sebagai akun contoh.', 'Signed in as a sample account.'))
-      if (page === 'home') go('dashboard')
-      setDemoDialog('consent')
-    }, 550)
+  const logout = async () => {
+    if (!supabase) return
+    setAuthBusy(true)
+    try {
+      const { error } = await supabase.auth.signOut()
+      if (error) throw error
+      closeDemo()
+      setToast(t('Anda sudah keluar.', 'You are signed out.'))
+    } catch {
+      setToast(t('Tidak dapat keluar dari akun. Coba lagi.', 'Could not sign out. Please try again.'))
+    } finally {
+      setAuthBusy(false)
+    }
   }
-  const drivePanel = (compact = false) => <DrivePanel t={t} account={account} connected={connected} state={drive} onConnect={() => setDemoDialog(account ? 'consent' : 'login')} onDisconnect={disconnect} onSync={syncDemo} compact={compact} />
+  const drivePanel = () => <DrivePanel t={t} />
   const exportData = () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify({ refs, style, lang, profile }, null, 2)], { type: 'application/json' }))
     const anchor = document.createElement('a')
@@ -469,7 +486,7 @@ export default function App() {
         <section className={`${card} min-w-0 overflow-hidden`}><div className="flex flex-wrap items-center justify-between gap-x-3 px-5 py-3"><div><h2 className="text-lg font-bold tracking-tight">{t('Referensi Terbaru', 'Recent References')}</h2><p className="mt-1 text-sm text-muted">{t('Sumber yang terakhir ditambahkan.', 'Your most recently added sources.')}</p></div><button onClick={() => go('references')} className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg text-sm font-bold text-brand hover:underline">{t('Lihat semua', 'View all')}<Icon name="arrow" size={16} /></button></div>{table(refs.slice(0, 4))}</section>
         <section className={`${card} p-4.5`}><span className="grid size-10 place-items-center rounded-xl bg-indigo-100 text-brand"><Icon name="quote" size={19} /></span><h2 className="mt-3 text-lg font-bold tracking-tight">{t('Gaya Sitasi', 'Citation Style')}</h2><p className="mt-1 text-sm leading-5 text-muted">{t('Pilih format untuk kutipan dan daftar pustaka Anda.', 'Choose the format for your citations and bibliography.')}</p><div className="mt-4 grid gap-2" role="group" aria-label={t('Gaya sitasi aktif', 'Active citation style')}>{(['APA 7', 'IEEE'] as const).map(option => <button key={option} onClick={() => setStyle(option)} aria-pressed={style === option} className={`flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 text-sm font-semibold ${style === option ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-line text-muted hover:bg-slate-50'}`}><span>{option}</span>{style === option ? <Icon name="check" size={17} /> : <span className="size-3.5 rounded-full border border-slate-400" />}</button>)}</div></section>
       </div>
-      <div className="mt-5 grid gap-4 md:grid-cols-2">{drivePanel(true)}<section className={`${card} grid content-start gap-3 p-4.5`}><h2 className="text-lg font-bold">{t('Akses Cepat', 'Quick Actions')}</h2><p className="text-sm text-muted">{t('Lanjutkan dari referensi ke daftar pustaka atau kutipan.', 'Go from references to a bibliography or citation.')}</p><div className="flex flex-wrap gap-2"><Button onClick={() => go('bibliography')}><Icon name="list" size={17} />{t('Daftar Pustaka', 'Bibliography')}</Button><Button onClick={() => go('citation')}><Icon name="quote" size={17} />{t('Buat Kutipan', 'Create Citation')}</Button></div></section></div>
+      <div className="mt-5 grid gap-4 md:grid-cols-2">{drivePanel()}<section className={`${card} grid content-start gap-3 p-4.5`}><h2 className="text-lg font-bold">{t('Akses Cepat', 'Quick Actions')}</h2><p className="text-sm text-muted">{t('Lanjutkan dari referensi ke daftar pustaka atau kutipan.', 'Go from references to a bibliography or citation.')}</p><div className="flex flex-wrap gap-2"><Button onClick={() => go('bibliography')}><Icon name="list" size={17} />{t('Daftar Pustaka', 'Bibliography')}</Button><Button onClick={() => go('citation')}><Icon name="quote" size={17} />{t('Buat Kutipan', 'Create Citation')}</Button></div></section></div>
     </>,
     references: <>{heading(t('Referensi Saya', 'My References'), t('Cari, filter, dan kelola semua sumber akademik Anda.', 'Search, filter, and manage all your academic sources.'), addButton)}
       <section className={`${card} overflow-hidden`}><div className="flex flex-wrap items-center gap-3 p-4"><label className="relative min-w-0 flex-1 basis-64"><span className="sr-only">{t('Cari referensi', 'Search references')}</span><span className="pointer-events-none absolute top-3 left-3 text-muted"><Icon name="search" size={18} /></span><input className={`${input} pl-10`} placeholder={t('Cari judul, penulis, atau tahun…', 'Search title, author, or year…')} value={query} onChange={event => { setQuery(event.target.value); setTablePage(1) }} /></label><label className="basis-44"><span className="sr-only">{t('Filter jenis sumber', 'Filter source type')}</span><select className={input} value={filter} onChange={event => { setFilter(event.target.value as Kind | 'all'); setTablePage(1) }}><option value="all">{t('Semua jenis', 'All source types')}</option>{kinds.map(kind => <option key={kind} value={kind}>{kindName(kind)}</option>)}</select></label></div>
@@ -484,12 +501,12 @@ export default function App() {
     </div></>,
     bibliography: <>{heading(t('Daftar Pustaka', 'Bibliography'), t('Susun dan ekspor daftar pustaka dari koleksi referensi Anda.', 'Build and export a bibliography from your reference collection.'))}<div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]"><section className={`${card} grid gap-4 p-5`}><div><label htmlFor="b-style" className={fieldLabel}>{t('Gaya sitasi', 'Citation style')}</label>{styleSelect('b-style')}</div><div><label htmlFor="b-profile" className={fieldLabel}>{t('Profil pedoman', 'Guideline profile')}</label>{profileSelect('b-profile')}</div><p className="text-sm leading-relaxed text-muted">{t('Profil kampus hanya mengatur spasi. Periksa hasil dengan pedoman resmi kampus Anda.', 'The campus profile only changes spacing. Check the result against your official campus guide.')}</p></section><section className={`${card} min-w-0 overflow-hidden`}><div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-4"><h2 className="font-bold">{t('Pratinjau', 'Preview')}</h2><div className="flex flex-wrap gap-2"><Button disabled={!refs.length} onClick={copyBibliography}><Icon name="copy" size={17} />{t('Salin', 'Copy')}</Button><Button tone="primary" disabled={!refs.length} onClick={download}><Icon name="download" size={17} />{t('Unduh PDF', 'Download PDF')}</Button></div></div>{refs.length ? <div className="p-5 sm:p-7"><h3 className="mb-4 text-center font-bold">{t('Daftar Pustaka', 'References')}</h3><div className="space-y-3">{ordered.map(item => <p key={item.id} className={`pl-5 -indent-5 text-sm wrap-anywhere ${profile === 'campus' ? 'leading-8' : 'leading-6'}`}><CitationText item={item} style={style} index={item.number ?? 1} /></p>)}</div></div> : empty()}</section></div></>,
     citation: <>{heading(t('Kutipan Dalam Teks', 'In-text Citation'), t('Buat kutipan singkat sesuai gaya sitasi yang Anda pilih.', 'Create short citations in your selected citation style.'))}{refs.length ? <div className={`${card} grid max-w-3xl gap-4 p-5 sm:p-6`}><div><label htmlFor="chosen-ref" className={fieldLabel}>{t('Pilih referensi', 'Choose a reference')}</label><select id="chosen-ref" className={`${input} truncate`} value={exact?.id} onChange={event => setSelected(event.target.value)}>{refs.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></div><div className="grid gap-4 sm:grid-cols-2"><div><label htmlFor="chosen-style" className={fieldLabel}>{t('Gaya sitasi', 'Citation style')}</label>{styleSelect('chosen-style')}</div>{style === 'APA 7' && <div><label htmlFor="mode" className={fieldLabel}>{t('Format kutipan', 'Citation format')}</label><select id="mode" className={input} value={citationMode} onChange={event => setCitationMode(event.target.value as typeof citationMode)}><option value="parenthetical">{t('Dalam kurung', 'Parenthetical')}</option><option value="narrative">{t('Naratif', 'Narrative')}</option></select></div>}</div><div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-indigo-50 p-4"><p className="min-w-0 font-semibold break-words text-indigo-950">{cite}</p><Button onClick={() => copy(cite)}><Icon name="copy" size={17} />{t('Salin Kutipan', 'Copy Citation')}</Button></div></div> : <div className={card}>{empty()}</div>}</>,
-    settings: <>{heading(t('Pengaturan', 'Settings'), t('Sesuaikan ruang kerja dan preferensi sitasi Anda.', 'Customize your workspace and citation preferences.'))}<div className="grid max-w-3xl gap-4"><section className={`${card} grid gap-4 p-5 sm:p-6`}><h2 className="text-lg font-bold">{t('Preferensi', 'Preferences')}</h2><div><label htmlFor="language" className={fieldLabel}>{t('Bahasa', 'Language')}</label><select id="language" className={input} value={lang} onChange={event => setLang(event.target.value as typeof lang)}><option value="id">Bahasa Indonesia</option><option value="en">English</option></select></div><div><label htmlFor="s-style" className={fieldLabel}>{t('Gaya sitasi default', 'Default citation style')}</label>{styleSelect('s-style')}</div><div><label htmlFor="s-profile" className={fieldLabel}>{t('Profil pedoman kampus', 'Campus guideline profile')}</label>{profileSelect('s-profile')}</div><p className="text-sm leading-6 text-muted">{t('Profil kampus mengatur spasi ganda, bukan kepatuhan pada pedoman institusi tertentu.', 'The campus profile applies double spacing; it does not guarantee compliance with a specific institution.')}</p></section><section className={`${card} p-5 sm:p-6`}><h2 className="flex items-center gap-2 text-lg font-bold"><Icon name="shield" />{t('Tentang & Privasi', 'About & Privacy')}</h2><p className="mt-2 text-sm leading-6 text-muted">{t('SitasiKu adalah alat bantu sitasi gratis. Referensi dan preferensi disimpan di browser ini, tanpa akun atau sinkronisasi. DOI yang Anda cari dikirim ke Crossref untuk mengambil metadata. Data lokal hilang jika penyimpanan browser dihapus.', 'SitasiKu is a free citation tool. References and preferences are stored in this browser, without an account or sync. DOI searches are sent to Crossref to retrieve metadata. Clearing browser storage removes local data.')}</p></section></div></>,
+    settings: <>{heading(t('Pengaturan', 'Settings'), t('Sesuaikan ruang kerja dan preferensi sitasi Anda.', 'Customize your workspace and citation preferences.'))}<div className="grid max-w-3xl gap-4"><section className={`${card} grid gap-4 p-5 sm:p-6`}><h2 className="text-lg font-bold">{t('Preferensi', 'Preferences')}</h2><div><label htmlFor="language" className={fieldLabel}>{t('Bahasa', 'Language')}</label><select id="language" className={input} value={lang} onChange={event => setLang(event.target.value as typeof lang)}><option value="id">Bahasa Indonesia</option><option value="en">English</option></select></div><div><label htmlFor="s-style" className={fieldLabel}>{t('Gaya sitasi default', 'Default citation style')}</label>{styleSelect('s-style')}</div><div><label htmlFor="s-profile" className={fieldLabel}>{t('Profil pedoman kampus', 'Campus guideline profile')}</label>{profileSelect('s-profile')}</div><p className="text-sm leading-6 text-muted">{t('Profil kampus mengatur spasi ganda, bukan kepatuhan pada pedoman institusi tertentu.', 'The campus profile applies double spacing; it does not guarantee compliance with a specific institution.')}</p></section><section className={`${card} p-5 sm:p-6`}><h2 className="flex items-center gap-2 text-lg font-bold"><Icon name="shield" />{t('Tentang & Privasi', 'About & Privacy')}</h2><p className="mt-2 text-sm leading-6 text-muted">{t('Login Google hanya digunakan untuk autentikasi. Daftar referensi dan preferensi tetap disimpan di browser ini dan tidak disinkronkan ke cloud. DOI yang Anda cari dikirim ke Crossref untuk mengambil metadata. Data lokal hilang jika penyimpanan browser dihapus.', 'Google sign-in is used for authentication only. References and preferences remain in this browser and are not synced to the cloud. DOI searches are sent to Crossref to retrieve metadata. Clearing browser storage removes local data.')}</p></section></div></>,
   }
   return <>
     <div className="min-h-screen bg-canvas font-sans text-ink print:hidden">
-      {page === 'home' ? <div className="bg-white"><header className="border-b border-line"><div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-3">{brand('home')}<div className="flex flex-wrap gap-2"><Button onClick={() => setDemoDialog(account ? 'account' : 'login')}><GoogleMark />{account ? t('Akun Demo', 'Demo Account') : t('Masuk dengan Google · Demo', 'Sign in with Google · Demo')}</Button><Button onClick={() => go('dashboard')}>{t('Buka Dasbor', 'Open Dashboard')}<Icon name="arrow" size={17} /></Button></div></div></header>
-        <main><section className="mx-auto grid max-w-6xl items-center gap-8 px-5 py-12 md:grid-cols-2 md:py-24"><div><span className="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-bold tracking-wider text-indigo-800"><Icon name="spark" size={14} />{t('ALAT SITASI AKADEMIK GRATIS', 'FREE ACADEMIC CITATION TOOL')}</span><h1 className="mt-5 text-4xl leading-[1.06] font-extrabold tracking-[-0.06em] sm:text-6xl">{t('Buat Daftar Pustaka Lebih Mudah dan Cepat', 'Build Your Bibliography Faster and Easier')}</h1><p className="mt-5 max-w-md text-base leading-7 text-muted">{t('Kelola sumber akademik, buat kutipan APA 7 atau IEEE, dan susun daftar pustaka tanpa perlu membuat akun.', 'Manage academic sources, create APA 7 or IEEE citations, and build a bibliography without creating an account.')}</p><div className="mt-6"><Button tone="primary" onClick={() => go('dashboard')}>{t('Mulai Sekarang', 'Get Started')}<Icon name="arrow" size={18} /></Button></div></div>
+      {page === 'home' ? <div className="bg-white"><header className="border-b border-line"><div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-3">{brand('home')}<div className="flex flex-wrap gap-2"><Button disabled={!authReady || authBusy} onClick={() => account ? setDemoDialog('account') : void loginWithGoogle()}>{account ? <span className="max-w-40 truncate">{user?.user_metadata.full_name || user?.user_metadata.name || user?.email}</span> : <><GoogleMark />{authBusy ? t('Menghubungkan…', 'Connecting…') : t('Masuk dengan Google', 'Sign in with Google')}</>}</Button><Button onClick={() => go('dashboard')}>{t('Buka Dasbor', 'Open Dashboard')}<Icon name="arrow" size={17} /></Button></div></div></header>
+        <main><section className="mx-auto grid max-w-6xl items-center gap-8 px-5 py-12 md:grid-cols-2 md:py-24"><div><span className="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-bold tracking-wider text-indigo-800"><Icon name="spark" size={14} />{t('ALAT SITASI AKADEMIK GRATIS', 'FREE ACADEMIC CITATION TOOL')}</span><h1 className="mt-5 text-4xl leading-[1.06] font-extrabold tracking-[-0.06em] sm:text-6xl">{t('Buat Daftar Pustaka Lebih Mudah dan Cepat', 'Build Your Bibliography Faster and Easier')}</h1><p className="mt-5 max-w-md text-base leading-7 text-muted">{t('Kelola sumber akademik, buat kutipan APA 7 atau IEEE. Login Google tersedia untuk autentikasi, sementara data referensi tetap di browser ini.', 'Manage academic sources and create APA 7 or IEEE citations. Google sign-in is available for authentication, while your references remain in this browser.')}</p><div className="mt-6"><Button tone="primary" onClick={() => go('dashboard')}>{t('Mulai Sekarang', 'Get Started')}<Icon name="arrow" size={18} /></Button></div></div>
           <div className="rounded-3xl border border-indigo-100 bg-[#f0edff] p-5 sm:p-8"><div className="mx-auto max-w-[300px]"><BookArt id="home" /></div><div className={`${card} overflow-hidden`}><div className="flex items-center gap-2 border-b border-line p-4 font-bold"><Icon name="library" size={18} />{t('Pratinjau Referensi', 'Reference Preview')}</div>{examples.slice(0, 2).map(item => <div key={item.id} className="flex items-center justify-between gap-2 border-b border-line p-4 text-sm last:border-0"><span className="font-semibold">{item.title}</span>{badges(item.kind)}</div>)}</div></div></section>
           <section className="border-y border-line bg-canvas"><div className="mx-auto max-w-6xl px-5 py-12"><h2 className="mb-5 text-2xl font-bold tracking-tight">{t('Dari sumber ke daftar pustaka', 'From sources to bibliography')}</h2><div className="grid gap-4 md:grid-cols-3">{([{ icon: 'library', title: t('Kelola Referensi', 'Manage References'), words: t('Simpan, cari, dan filter sumber di browser Anda.', 'Save, find, and filter sources in your browser.') }, { icon: 'search', title: t('Impor lewat DOI', 'Import by DOI'), words: t('Ambil metadata dari Crossref dan periksa sebelum menyimpan.', 'Retrieve Crossref metadata and review it before saving.') }, { icon: 'quote', title: t('Kutip & Ekspor', 'Cite & Export'), words: t('Buat kutipan APA 7 atau IEEE dan simpan daftar pustaka sebagai PDF.', 'Create APA 7 or IEEE citations and save your bibliography as a PDF.') }] as { icon: IconName; title: string; words: string }[]).map(item => <article key={item.title} className={`${card} p-5`}><span className="grid size-10 place-items-center rounded-xl bg-indigo-100 text-brand"><Icon name={item.icon} /></span><h3 className="mt-3 font-bold">{item.title}</h3><p className="mt-1 text-sm leading-6 text-muted">{item.words}</p></article>)}</div></div></section></main><footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-5 text-sm text-muted">{brand('home')}<span>{t('Untuk mahasiswa, dosen, dan peneliti.', 'For students, educators, and researchers.')}</span><Button onClick={() => go('settings')}>{t('Privasi', 'Privacy')}</Button></footer></div>
       : <div className="relative min-h-screen lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
@@ -497,18 +514,16 @@ export default function App() {
           <nav aria-label={t('Navigasi utama', 'Main navigation')} className="grid gap-1 px-4 py-5"><p className="mb-1 px-3 text-xs font-bold tracking-[0.12em] text-muted">{t('RUANG KERJA', 'WORKSPACE')}</p>{navigation.map((item, i) => { const active = page === item.key; return <div key={item.key}>{i === 3 && <p className="mt-4 mb-2 px-3 text-xs font-bold tracking-[0.12em] text-muted">{t('ALAT SITASI', 'CITATION TOOLS')}</p>}{i === 6 && <div className="my-4 border-t border-line" />}<a href={`#${item.key}`} onClick={event => { event.preventDefault(); go(item.key) }} aria-current={active ? 'page' : undefined} className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm ${active ? 'bg-[#eeedff] font-bold text-indigo-800' : 'font-medium text-muted hover:bg-slate-50 hover:text-ink'}`}><Icon name={item.icon} size={18} />{t(...item.label)}</a>{i === 1 && <button onClick={() => edit()} aria-current={page === 'form' ? 'page' : undefined} className={`mt-1 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-sm ${page === 'form' ? 'bg-indigo-50 font-bold text-indigo-800' : 'font-medium text-muted hover:bg-slate-50'}`}><Icon name="plus" size={18} />{t('Tambah Referensi', 'Add Reference')}</button>}</div> })}</nav>
           <div className="mt-auto px-4 pb-4"><div className="rounded-xl border border-line bg-[#f8f9fd] p-3"><div className="flex items-center gap-2 text-sm font-bold"><Icon name="shield" size={17} />{t('Penyimpanan lokal', 'Local storage')}</div><p className="mt-1.5 text-sm leading-5 text-muted">{t('Data tersimpan di browser ini.', 'Data is stored in this browser.')}</p></div><a href="#home" onClick={event => { event.preventDefault(); go('home') }} className="mt-2 flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-muted hover:text-brand"><Icon name="external" size={16} />{t('Tentang SitasiKu', 'About SitasiKu')}</a></div>
         </aside>
-        <div className="min-w-0"><header className={`flex min-h-[64px] items-center justify-between gap-2 border-b border-line bg-white px-4 sm:px-7 lg:h-[72px] lg:px-8 ${page === 'form' ? 'lg:hidden' : ''}`}><div className="flex min-w-0 items-center gap-2 lg:hidden"><button aria-label={t('Menu navigasi', 'Navigation menu')} aria-expanded={mobile} aria-controls="navigation" onClick={() => setMobile(!mobile)} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-muted hover:bg-indigo-50"><Icon name={mobile ? 'close' : 'menu'} /></button>{brand('home')}</div><div className="hidden items-center gap-2 text-sm lg:flex"><span className="text-muted">{t('Ruang Kerja', 'Workspace')}</span><Icon name="right" size={14} /><span className="font-semibold">{pageTitle}</span></div><button aria-label={account ? t('Buka menu akun demo', 'Open demo account menu') : t('Buka demo masuk Google', 'Open Google sign-in demo')} onClick={() => setDemoDialog(account ? 'account' : 'login')} className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-line px-3 text-sm font-semibold hover:bg-slate-50">{account ? <span className="grid size-6 place-items-center rounded-full bg-indigo-100 text-xs text-indigo-900">MD</span> : <GoogleMark />}<span className="hidden sm:inline">{account ? t('Akun Demo', 'Demo Account') : t('Masuk · Demo', 'Sign in · Demo')}</span><Icon name="down" size={14} /></button></header>
+        <div className="min-w-0"><header className={`flex min-h-[64px] items-center justify-between gap-2 border-b border-line bg-white px-4 sm:px-7 lg:h-[72px] lg:px-8 ${page === 'form' ? 'lg:hidden' : ''}`}><div className="flex min-w-0 items-center gap-2 lg:hidden"><button aria-label={t('Menu navigasi', 'Navigation menu')} aria-expanded={mobile} aria-controls="navigation" onClick={() => setMobile(!mobile)} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-muted hover:bg-indigo-50"><Icon name={mobile ? 'close' : 'menu'} /></button>{brand('home')}</div><div className="hidden items-center gap-2 text-sm lg:flex"><span className="text-muted">{t('Ruang Kerja', 'Workspace')}</span><Icon name="right" size={14} /><span className="font-semibold">{pageTitle}</span></div><button disabled={!authReady || authBusy} aria-label={account ? t('Buka menu akun Google', 'Open Google account menu') : t('Masuk dengan Google', 'Sign in with Google')} onClick={() => account ? setDemoDialog('account') : void loginWithGoogle()} className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-line px-3 text-sm font-semibold hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60">{account ? <span className="grid size-6 place-items-center rounded-full bg-indigo-100 text-xs text-indigo-900">{(user?.user_metadata.full_name || user?.user_metadata.name || user?.email || 'G').slice(0, 1).toUpperCase()}</span> : <GoogleMark />}<span className="hidden max-w-36 truncate sm:inline">{account ? (user?.user_metadata.full_name || user?.user_metadata.name || user?.email) : authBusy ? t('Menghubungkan…', 'Connecting…') : t('Masuk dengan Google', 'Sign in with Google')}</span><Icon name="down" size={14} /></button></header>
           {page === 'form' && <div className="border-b border-line bg-white"><div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6"><div><h1 className="text-2xl font-bold tracking-tight">{pageTitle}</h1><p className="mt-0.5 text-sm leading-5 text-muted">{t('Isi metadata sumber dan lihat pratinjau sitasi secara langsung.', 'Enter source details and preview citations as you type.')}</p></div><Button onClick={openFormLookup}><span className="text-brand"><Icon name="search" size={17} /></span>{t('Isi Otomatis via DOI', 'Autofill by DOI')}</Button></div></div>}
           <main className={`mx-auto w-full max-w-[1200px] px-4 py-6 ${page === 'form' ? 'sm:px-6' : 'sm:px-7 lg:px-8 lg:py-7'}`}>{storageError && <p role="alert" className="mb-4 rounded-lg bg-amber-100 p-3 text-sm text-amber-950">{t('Penyimpanan browser tidak tersedia. Referensi tidak berubah jika gagal disimpan.', 'Browser storage is unavailable. References are unchanged if saving fails.')}</p>}{sections[page]}
             {page === 'settings' && <div className="mt-4 grid max-w-3xl gap-4">{drivePanel()}<section className={`${card} p-5 sm:p-6`}><h2 className="text-lg font-bold">{t('Data Lokal', 'Local Data')}</h2><p className="mt-2 text-sm text-muted">{t('Ekspor salinan referensi atau hapus koleksi di browser ini.', 'Export a copy of your references or remove the collection from this browser.')}</p><div className="mt-4 flex flex-wrap gap-2"><Button onClick={exportData}><Icon name="download" size={17} />{t('Ekspor JSON', 'Export JSON')}</Button><Button tone="danger" disabled={!refs.length} onClick={() => setDemoDialog('clear')}>{t('Hapus Semua Referensi', 'Delete All References')}</Button></div></section></div>}
           </main>
         </div>
       </div>}
-      {demoDialog && <Modal title={demoDialog === 'login' ? t('Masuk dengan Google · Demo', 'Sign in with Google · Demo') : demoDialog === 'consent' ? t('Akses Google Drive · Demo', 'Google Drive access · Demo') : demoDialog === 'clear' ? t('Hapus semua referensi lokal?', 'Delete all local references?') : t('Akun Google · Demo', 'Google Account · Demo')} close={closeDemo} closeLabel={closeLabel}>
-        {demoDialog === 'login' ? <><p className="text-sm leading-6 text-muted">{t('Di versi lengkap, Google digunakan untuk identitas dan menghubungkan Drive. Di sini Anda hanya mencoba akun contoh. Anda tidak perlu memasukkan email atau kata sandi.', 'In the full version, Google identifies your account and connects Drive. Here you only try a sample account. No email or password is needed.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button disabled={loginBusy} onClick={loginDemo}><GoogleMark />{loginBusy ? t('Memuat demo…', 'Loading demo…') : t('Lanjutkan dengan Google · Demo', 'Continue with Google · Demo')}</Button><Button onClick={closeDemo}>{t('Batal', 'Cancel')}</Button></div></> :
-          demoDialog === 'consent' ? <><p className="text-sm leading-6 text-muted">{t('Pada versi lengkap, SitasiKu akan meminta izin untuk mengelola file yang dibuatnya sendiri di Drive. Demo ini tidak meminta izin sungguhan atau mengirim data.', 'In the full version, SitasiKu will request permission to manage files it creates in Drive. This demo does not request real permission or send data.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button tone="primary" onClick={() => { setConnected(true); syncDemo(); closeDemo() }}>{t('Izinkan · Demo', 'Allow · Demo')}</Button><Button onClick={() => { closeDemo(); setToast(t('Izin Drive tidak diberikan dalam demo.', 'Drive permission was not granted in the demo.')) }}>{t('Tolak', 'Decline')}</Button></div></> :
-          demoDialog === 'clear' ? <><p className="text-sm leading-6 text-muted">{t('Koleksi dalam browser ini akan dihapus. Ekspor salinan jika Anda ingin menyimpannya.', 'Your collection in this browser will be removed. Export a copy if you want to keep it.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button onClick={closeDemo}>{t('Batal', 'Cancel')}</Button><Button tone="danger" onClick={() => { if (!persistRefs([])) return; setSelected(''); closeDemo(); setToast(t('Koleksi lokal dihapus.', 'Local collection removed.')) }}>{t('Hapus Koleksi', 'Delete Collection')}</Button></div></> :
-          <><div className="flex items-center gap-3"><span className="grid size-11 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-900">MD</span><p className="text-sm font-semibold">{t('Mahasiswa Demo', 'Demo Student')}</p></div><div className="mt-5 flex flex-wrap gap-2"><Button onClick={() => { closeDemo(); go('settings') }}>{t('Kelola Drive', 'Manage Drive')}</Button><Button onClick={() => { setAccount(false); disconnect(); closeDemo(); setToast(t('Keluar dari akun demo.', 'Signed out of demo account.')) }}>{t('Keluar', 'Sign Out')}</Button></div></>}
+      {demoDialog && <Modal title={demoDialog === 'clear' ? t('Hapus semua referensi lokal?', 'Delete all local references?') : t('Akun Google', 'Google Account')} close={closeDemo} closeLabel={closeLabel}>
+        {demoDialog === 'clear' ? <><p className="text-sm leading-6 text-muted">{t('Koleksi dalam browser ini akan dihapus. Ekspor salinan jika Anda ingin menyimpannya.', 'Your collection in this browser will be removed. Export a copy if you want to keep it.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button onClick={closeDemo}>{t('Batal', 'Cancel')}</Button><Button tone="danger" onClick={() => { if (!persistRefs([])) return; setSelected(''); closeDemo(); setToast(t('Koleksi lokal dihapus.', 'Local collection removed.')) }}>{t('Hapus Koleksi', 'Delete Collection')}</Button></div></> :
+          <><div className="flex items-center gap-3"><span className="grid size-11 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-900">{(user?.user_metadata.full_name || user?.user_metadata.name || user?.email || 'G').slice(0, 1).toUpperCase()}</span><div><p className="text-sm font-semibold">{user?.user_metadata.full_name || user?.user_metadata.name || t('Akun Google', 'Google Account')}</p><p className="mt-0.5 text-sm text-muted">{user?.email}</p></div></div><p className="mt-4 text-sm leading-6 text-muted">{t('Login Google memverifikasi identitas Anda. Referensi tetap disimpan secara lokal di browser ini.', 'Google sign-in verifies your identity. References remain stored locally in this browser.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button disabled={authBusy} onClick={() => { closeDemo(); go('settings') }}>{t('Pengaturan', 'Settings')}</Button><Button disabled={authBusy} onClick={() => void logout()}>{authBusy ? t('Keluar…', 'Signing out…') : t('Keluar', 'Sign Out')}</Button></div></>}
       </Modal>}
       {pendingKind && <Modal title={t('Ganti jenis sumber?', 'Change source type?')} close={() => setPendingKind(null)} closeLabel={closeLabel}><p className="text-sm leading-6 text-muted">{t('Detail publikasi khusus jenis sumber saat ini akan dihapus. Judul, penulis, tahun, URL, dan DOI tetap tersimpan di formulir.', 'Publication fields specific to the current source type will be cleared. Title, author, year, URL, and DOI will stay in the form.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button onClick={() => setPendingKind(null)}>{t('Batal', 'Cancel')}</Button><Button tone="primary" onClick={() => { setDraft({ ...draft, ...Object.fromEntries(publicationFields[draft.kind].map(field => [field, ''])), kind: pendingKind }); setPendingKind(null) }}>{t('Ganti Jenis', 'Change Type')}</Button></div></Modal>}
       {dialog && <Modal title={dialog.kind === 'delete' ? t('Hapus referensi?', 'Delete reference?') : dialog.kind === 'import' ? t('Gunakan metadata Crossref?', 'Use Crossref metadata?') : t('Detail Referensi', 'Reference Details')} close={() => setDialog(null)} closeLabel={closeLabel}>
