@@ -1,6 +1,7 @@
 node_modules/
+dist/
+.vercel/
+*.log
 test-results/
 playwright-report/
-*.log
-.vercel/
 PRD Generator Daftar Pustaka.docx

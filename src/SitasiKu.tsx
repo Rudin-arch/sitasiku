@@ -1,0 +1,522 @@
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { apaInText, blank, citationParts, getAuthors, kinds, maxNumber, normalizeDoi, plainCitation, restoreRefs, validDoi, validUrl, type Author, type Kind, type Ref, type Style } from './citations'
+
+const paths = {
+  logo: 'M12 7v14M3 18V4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v14h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3z',
+  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  library: 'M4 5v14M9 5v14M14 5v14M18 6l3 12',
+  search: 'M21 21l-4.3-4.3M19 11a8 8 0 1 1-16 0 8 8 0 0 1 16 0Z',
+  list: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  quote: 'M3 13h7v7H3zM14 13h7v7h-7zM3 13a7 7 0 0 1 7-7M14 13a7 7 0 0 1 7-7',
+  settings: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM10 2h4l1 3 3 1 3-1 2 4-2 2v2l2 2-2 4-3-1-3 1-1 3h-4l-1-3-3-1-3 1-2-4 2-2v-2L1 9l2-4 3 1 3-1z',
+  plus: 'M12 5v14M5 12h14', arrow: 'M5 12h14m-6-6 6 6-6 6', external: 'M13 5h6v6m0-6-9 9M19 13v6H5V5h6',
+  down: 'm6 9 6 6 6-6', left: 'm15 18-6-6 6-6', right: 'm9 18 6-6-6-6',
+  book: 'M5 3h14v18H7a2 2 0 0 1 0-4h12M5 19V5a2 2 0 0 1 2-2M9 7h6M9 11h6',
+  file: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',
+  globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20m-10-10a17 17 0 0 1 0 20 17 17 0 0 1 0-20Z',
+  cap: 'm2 10 10-5 10 5-10 5zM6 12v5c3 3 9 3 12 0v-5m4-2v7',
+  scale: 'M12 3v18M5 21h14M3 7h18M6 7l-4 8h8zm12 0-4 8h8z',
+  check: 'm5 12 4 4L19 6', shield: 'm12 22-3-2c-4-3-5-6-5-10V5l8-3 8 3v5c0 4-1 7-5 10zM8 12l3 3 5-6',
+  more: 'M5 12h.01M12 12h.01M19 12h.01', copy: 'M9 9h12v12H9zM15 5V3H3v12h2',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5', close: 'm6 6 12 12M18 6 6 18',
+  menu: 'M4 6h16M4 12h16M4 18h16', info: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 11v6m0-10h.01',
+  spark: 'M12 2l2.5 7.5L22 12l-7.5 2.5L12 22l-2.5-7.5L2 12l7.5-2.5z',
+  cloud: 'M20 17a4 4 0 1 0-1.5-7.7A6.5 6.5 0 0 0 6 10a3.5 3.5 0 0 0 .5 7H20Z',
+  trash: 'M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 3v6m4-6v6',
+} as const
+type IconName = keyof typeof paths
+function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === 'more' ? 3 : 1.7} strokeLinecap="round" strokeLinejoin="round" className="shrink-0"><path d={paths[name]} /></svg>
+}
+
+type Page = 'home' | 'dashboard' | 'references' | 'doi' | 'bibliography' | 'citation' | 'settings' | 'form' | 'profiles'
+type DriveState = 'idle' | 'syncing' | 'synced' | 'offline' | 'failed' | 'conflict' | 'revoked'
+type Translator = (id: string, en: string) => string
+const sources: Record<Kind, { label: [string, string]; icon: IconName; color: string }> = {
+  book: { label: ['Buku', 'Book'], icon: 'book', color: 'bg-violet-100 text-violet-800' },
+  journal: { label: ['Jurnal', 'Journal'], icon: 'file', color: 'bg-blue-100 text-blue-800' },
+  website: { label: ['Website', 'Website'], icon: 'globe', color: 'bg-emerald-100 text-emerald-800' },
+  thesis: { label: ['Skripsi / Tesis', 'Thesis'], icon: 'cap', color: 'bg-amber-100 text-amber-900' },
+  law: { label: ['Peraturan', 'Legislation'], icon: 'scale', color: 'bg-rose-100 text-rose-800' },
+}
+const examples: Ref[] = restoreRefs([
+  { ...blank, id: 'sample-1', kind: 'book', title: 'Designing for the Digital Age', author: 'Goodwin, Kim', year: '2009', publisher: 'Wiley' },
+  { ...blank, id: 'sample-2', kind: 'journal', title: 'A Mathematical Theory of Communication', author: 'Shannon, Claude E.', year: '1948', journal: 'The Bell System Technical Journal', volume: '27', issue: '3', pages: '379–423', doi: '10.1002/j.1538-7305.1948.tb01338.x' },
+  { ...blank, id: 'sample-3', kind: 'website', title: 'Web Content Accessibility Guidelines (WCAG) 2.2', author: 'World Wide Web Consortium', authors: [{ name: 'World Wide Web Consortium', organization: true }], year: '2023', url: 'https://www.w3.org/TR/2023/REC-WCAG22-20231005/' },
+  { ...blank, id: 'sample-4', kind: 'book', title: 'The Elements of Typographic Style', author: 'Bringhurst, Robert', year: '1992', publisher: 'Hartley & Marks' },
+])
+const navigation: { key: Page; label: [string, string]; icon: IconName }[] = [
+  { key: 'dashboard', label: ['Dasbor', 'Dashboard'], icon: 'grid' },
+  { key: 'references', label: ['Referensi Saya', 'My References'], icon: 'library' },
+  { key: 'doi', label: ['Cari DOI', 'DOI Lookup'], icon: 'search' },
+  { key: 'bibliography', label: ['Daftar Pustaka', 'Bibliography'], icon: 'list' },
+  { key: 'citation', label: ['Kutipan Dalam Teks', 'In-text Citation'], icon: 'quote' },
+  { key: 'profiles', label: ['Profil Pedoman', 'Guideline Profiles'], icon: 'cap' },
+  { key: 'settings', label: ['Pengaturan', 'Settings'], icon: 'settings' },
+]
+const input = 'min-h-11 w-full rounded-lg border border-line bg-white px-3.5 text-sm text-ink placeholder:text-muted'
+const card = 'rounded-2xl border border-line bg-white shadow-[0_2px_5px_#18203504]'
+const control = 'inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg px-4 text-sm font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60'
+function Button({ children, onClick, tone = 'secondary', type = 'button', disabled = false }: { children: ReactNode; onClick?: () => void; tone?: 'primary' | 'secondary' | 'danger'; type?: 'button' | 'submit'; disabled?: boolean }) {
+  return <button type={type} disabled={disabled} onClick={onClick} className={`${control} ${tone === 'primary' ? 'bg-brand text-white hover:bg-indigo-700' : tone === 'danger' ? 'bg-red-700 text-white hover:bg-red-800' : 'border border-line bg-white text-ink hover:bg-slate-50'}`}>{children}</button>
+}
+function IconButton({ icon, label, onClick }: { icon: IconName; label: string; onClick: () => void }) {
+  return <button type="button" aria-label={label} title={label} onClick={onClick} className="inline-flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-lg text-muted hover:bg-indigo-50 hover:text-brand"><Icon name={icon} size={18} /></button>
+}
+function load<T,>(key: string, fallback: T): T {
+  try { const value = localStorage.getItem(`sitasiku-${key}`); return value ? JSON.parse(value) : fallback } catch { return fallback }
+}
+function pageFromHash(): Page {
+  const hash = window.location.hash.slice(1)
+  return ['home', 'dashboard', 'references', 'doi', 'bibliography', 'citation', 'settings', 'form', 'profiles'].includes(hash) ? hash as Page : 'home'
+}
+function CitationText({ item, style, index }: { item: Ref; style: Style; index: number }) {
+  return <>{citationParts(item, style, index).map((part, i) => part.italic ? <em key={i}>{part.text}</em> : <span key={i}>{part.text}</span>)}</>
+}
+function BookArt({ id = 'dash' }: { id?: string }) {
+  return <svg viewBox="0 0 328 208" fill="none" aria-hidden="true" className="h-auto w-full">
+    <defs>
+      <linearGradient id={`${id}-cover`} x1="87" y1="61" x2="246" y2="166" gradientUnits="userSpaceOnUse"><stop stopColor="#887BF1"/><stop offset="1" stopColor="#4E42CF"/></linearGradient>
+      <linearGradient id={`${id}-paper`} x1="160" y1="92" x2="275" y2="177" gradientUnits="userSpaceOnUse"><stop stopColor="white"/><stop offset="1" stopColor="#DDD9FF"/></linearGradient>
+    </defs>
+    <circle cx="171" cy="103" r="88" fill="#e8e4ff"/><circle cx="171" cy="103" r="102" stroke="#dcd6ff" strokeDasharray="4 6"/>
+    <ellipse cx="174" cy="171" rx="109" ry="16" fill="#dcd5ff"/>
+    <path d="M72 149l101-32 99 27-101 33z" fill="#7c6ce2"/><path d="M72 149v11l99 29v-12z" fill="#5848c7"/><path d="M171 177l101-33v10l-101 35z" fill="#a096ec"/>
+    <path d="M67 123l103-35 107 33-104 40z" fill="#9585f4"/><path d="M72 127l100 34 99-36v16l-99 37-100-34z" fill="#f9f8ff"/><path d="M172 162v14m-93-41 85 29m14 4 86-32" stroke="#d4cef9" strokeWidth="1.5"/><path d="M67 141l105 37 105-38v5l-105 38-105-37z" fill="#6d5ad7"/>
+    <path d="M70 75l86-31 25 16 32-17 63 28-10 59-91 36-97-36z" fill={`url(#${id}-cover)`}/>
+    <path d="M78 71c37-17 69-15 97 6v79c-27-23-58-32-89-28z" fill={`url(#${id}-paper)`}/>
+    <path d="M175 77c29-25 61-31 96-15l-11 62c-31 0-58 10-85 32z" fill="#fbfaff"/>
+    <path d="M175 77v79m-80-67c25-3 45 4 65 17m-63-4c23-1 43 5 63 18m-61-5c22 1 43 8 57 17m35-33c20-14 40-20 64-18m-64 31c20-14 40-21 61-20m-61 32c18-13 38-20 58-21" stroke="#b9b0eb" strokeWidth="2.4" strokeLinecap="round"/>
+    <path d="M225 65c6-3 12-3 19-3l-5 36-8-5-9 8z" fill="#826ef0"/>
+    <path d="M52 59v20m-10-10h20m222-28v24m-12-12h24M66 102v10m-5-5h10m228 12v14m-7-7h14" stroke="#8170df" strokeWidth="2.5" strokeLinecap="round"/>
+    <circle cx="102" cy="35" r="4" fill="#a291f0"/><circle cx="296" cy="90" r="4" fill="#a291f0"/><circle cx="42" cy="127" r="3" fill="#b1a5f7"/>
+  </svg>
+}
+function Modal({ title, children, close, closeLabel }: { title: string; children: ReactNode; close: () => void; closeLabel: string }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId()
+  useEffect(() => { const dialog = ref.current; dialog?.showModal(); return () => dialog?.close() }, [])
+  return <dialog ref={ref} aria-labelledby={titleId} onCancel={event => { event.preventDefault(); close() }} className="m-auto w-[min(94%,35rem)] max-h-[85vh] overflow-y-auto rounded-2xl border border-line bg-white p-6 text-ink shadow-xl backdrop:bg-slate-950/40">
+    <div className="mb-3 flex items-center justify-between gap-3"><h2 id={titleId} className="text-xl font-bold">{title}</h2><IconButton icon="close" label={closeLabel} onClick={close} /></div>{children}
+  </dialog>
+}
+
+function GoogleMark() {
+  return <svg aria-hidden="true" viewBox="0 0 48 48" className="size-5 shrink-0"><path fill="#4285F4" d="M43.6 24.5c0-1.4-.1-2.8-.4-4.1H24v7.8h11a9.4 9.4 0 0 1-4.1 6.1v5h6.6c3.8-3.5 6.1-8.6 6.1-14.8Z"/><path fill="#34A853" d="M24 44c5.5 0 10.1-1.8 13.5-4.9l-6.6-5A12.1 12.1 0 0 1 13 27.8H6.2V33A20 20 0 0 0 24 44Z"/><path fill="#FBBC05" d="M13 27.8a12 12 0 0 1 0-7.6V15H6.2a20 20 0 0 0 0 18Z"/><path fill="#EA4335" d="M24 12a10.9 10.9 0 0 1 7.7 3l5.8-5.8A20 20 0 0 0 6.2 15l6.8 5.2A11.9 11.9 0 0 1 24 12Z"/></svg>
+}
+
+function DrivePanel({ t, account, connected, state, onConnect, onDisconnect, onSync, compact = false }: { t: Translator; account: boolean; connected: boolean; state: DriveState; onConnect: () => void; onDisconnect: () => void; onSync: (state: DriveState) => void; compact?: boolean }) {
+  const [scenario, setScenario] = useState<DriveState>('synced')
+  const labels: Record<DriveState, string> = {
+    idle: t('Belum terhubung', 'Not connected'),
+    syncing: t('Menyimpan · simulasi', 'Saving · simulation'),
+    synced: t('Sinkronisasi demo selesai', 'Demo sync complete'),
+    offline: t('Offline · simulasi', 'Offline · simulation'),
+    failed: t('Gagal menyinkronkan · simulasi', 'Sync failed · simulation'),
+    conflict: t('Konflik sinkronisasi · simulasi', 'Sync conflict · simulation'),
+    revoked: t('Izin dicabut · simulasi', 'Permission revoked · simulation'),
+  }
+  const color = state === 'synced' ? 'bg-emerald-100 text-emerald-900' : ['failed', 'offline', 'conflict', 'revoked'].includes(state) ? 'bg-amber-100 text-amber-950' : 'bg-indigo-50 text-indigo-900'
+  return <section className={`${card} grid gap-3 p-4.5`}>
+    <div className="flex flex-wrap items-center gap-2.5"><span className="grid size-10 place-items-center rounded-xl bg-indigo-100 text-brand"><Icon name="cloud" /></span><h2 className="text-lg font-bold">Google Drive <span className="ml-1 rounded-full bg-indigo-100 px-2 py-1 text-xs text-indigo-800">Demo</span></h2></div>
+    <div role="status"><span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${color}`}>{labels[state]}</span></div>
+    <p className="text-sm leading-6 text-muted">{t('Ini simulasi. Referensi tetap di browser dan tidak dikirim ke Drive.', 'This is a simulation. References stay in your browser and are not sent to Drive.')}</p>
+    {!compact && account && <p className="text-sm font-semibold text-ink">{t('Akun contoh: Mahasiswa Demo', 'Sample account: Demo Student')}</p>}
+    {state === 'conflict' && <p className="text-sm text-muted">{t('Versi lokal tidak berubah. Ulangi simulasi untuk melanjutkan.', 'Your local version is unchanged. Retry the simulation to continue.')}</p>}
+    {!compact && connected && <label className="grid gap-2 text-sm font-semibold">{t('Skenario sinkronisasi', 'Sync scenario')}<select className={input} value={scenario} onChange={event => setScenario(event.target.value as DriveState)}>{(['synced', 'offline', 'failed', 'conflict', 'revoked'] as const).map(option => <option key={option} value={option}>{labels[option]}</option>)}</select></label>}
+    <div className="flex flex-wrap gap-2">{connected ? <><Button disabled={state === 'syncing'} onClick={() => onSync(compact ? 'synced' : scenario)}>{state === 'synced' ? t('Coba Sinkronisasi', 'Try Sync') : t('Ulangi', 'Retry')}</Button>{!compact && <Button onClick={onDisconnect}>{t('Putuskan', 'Disconnect')}</Button>}</> : <Button onClick={onConnect}>{t('Hubungkan · Demo', 'Connect · Demo')}</Button>}</div>
+  </section>
+}
+
+type Field = Exclude<keyof Ref, 'id' | 'kind' | 'author' | 'authors' | 'number'>
+type Errors = Partial<Record<Field, string>>
+type Copy = (value: string, rich?: string) => void
+const groupTitle = 'flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-line pb-2'
+const formCard = 'min-w-0 rounded-xl border border-line bg-white p-4 sm:p-6'
+const publicationFields: Record<Kind, Field[]> = {
+  journal: ['journal', 'volume', 'issue', 'pages'], book: ['publisher', 'edition'],
+  website: ['publisher', 'published'], thesis: ['publisher', 'thesisType'],
+  law: ['regulationNumber', 'gazette', 'publisher'],
+}
+function citationHtml(item: Ref, style: Style, index: number) {
+  const p = document.createElement('p')
+  for (const part of citationParts(item, style, index)) {
+    const node = document.createElement(part.italic ? 'em' : 'span')
+    node.textContent = part.text
+    p.append(node)
+  }
+  return p.outerHTML
+}
+
+function ReferenceForm({ draft, errors, t, nextNumber, onField, onKind, onAuthors, onCancel, onSave, copy }: {
+  draft: Ref; errors: Errors; t: Translator; nextNumber: number; onField: (field: Field, value: string) => void
+  onKind: (kind: Kind) => void; onAuthors: (rows: Author[]) => void; onCancel: () => void
+  onSave: (event: FormEvent) => void; copy: Copy
+}) {
+  const rows = draft.authors ?? [{ name: '' }]
+  const [extraLinks, setExtraLinks] = useState(false)
+  const focusRow = useRef<number | null>(null)
+  useEffect(() => {
+    if (focusRow.current !== null) {
+      document.getElementById(`author-name-${focusRow.current}`)?.focus()
+      focusRow.current = null
+    }
+  }, [rows.length])
+  const field = (key: Field, label: string, placeholder = '', type = 'text') => <div key={key} className="min-w-0">
+    <label htmlFor={`field-${key}`} className="mb-1.5 block text-sm font-medium">{label}{(key === 'title' || key === 'year') && <span aria-hidden="true" className="ml-1 text-red-700">*</span>}</label>
+    <input id={`field-${key}`} type={type} className={`${input} min-w-0 ${errors[key] ? 'border-red-700' : ''} ${key === 'doi' ? 'font-mono' : ''}`} value={draft[key]} required={key === 'title' || key === 'year'} placeholder={placeholder}
+      inputMode={key === 'year' ? 'numeric' : key === 'doi' || key === 'url' ? 'url' : undefined} aria-invalid={Boolean(errors[key])} aria-describedby={errors[key] ? `error-${key}` : undefined} onChange={event => onField(key, event.target.value)} />
+    {errors[key] && <p id={`error-${key}`} role="alert" className="mt-1.5 text-sm text-red-700">{errors[key]}</p>}
+  </div>
+  const details: Record<Kind, ReactNode> = {
+    journal: <>{field('journal', t('Nama Jurnal', 'Journal Name'), t('Nama lengkap jurnal', 'Full journal name'))}<div className="grid grid-cols-3 gap-2 sm:gap-4">{field('volume', 'Volume', '12')}{field('issue', t('Nomor', 'Issue'), '2')}{field('pages', t('Halaman', 'Pages'), '45–58')}</div></>,
+    book: <div className="grid gap-4 sm:grid-cols-2">{field('publisher', t('Penerbit', 'Publisher'))}{field('edition', t('Edisi', 'Edition'), t('Edisi ke-2', '2nd ed.'))}</div>,
+    website: <div className="grid gap-4 sm:grid-cols-2">{field('publisher', t('Nama Situs', 'Website Name'))}{field('published', t('Tanggal Terbit', 'Publication Date'), '', 'date')}</div>,
+    thesis: <div className="grid gap-4 sm:grid-cols-2">{field('publisher', t('Universitas', 'University'))}{field('thesisType', t('Jenis Tugas Akhir', 'Thesis Type'), t('Skripsi, tesis, atau disertasi', 'Bachelor’s, master’s, or doctoral thesis'))}</div>,
+    law: <>{field('regulationNumber', t('Nomor Peraturan', 'Regulation Number'), t('Nomor 12', 'No. 12'))}{field('gazette', t('Lembaran / Berita Negara', 'State Gazette / Bulletin'))}</>,
+  }
+  const index = draft.number ?? nextNumber
+  const ready = Boolean(draft.title.trim())
+  const inText = `APA 7: ${apaInText(draft)} · IEEE: [${index}]`
+  const showDoi = draft.kind === 'journal' || Boolean(draft.doi || errors.doi)
+  const showUrl = draft.kind === 'website' || Boolean(draft.url || errors.url)
+  return <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)]">
+    <form className={`${formCard} grid gap-6`} noValidate onSubmit={onSave}>
+      <section aria-labelledby="main-fields" className="grid gap-4">
+        <div className={groupTitle}><h2 id="main-fields" className="font-bold">{t('1. Informasi Utama', '1. Basic Information')}</h2></div>
+        <div className="grid grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3 sm:gap-4"><div className="min-w-0"><label htmlFor="field-kind" className="mb-1.5 block text-sm font-medium">{t('Jenis Sumber', 'Source Type')}</label><select id="field-kind" className={`${input} min-w-0`} value={draft.kind} onChange={event => onKind(event.target.value as Kind)}>{kinds.map(kind => <option key={kind} value={kind}>{t(...sources[kind].label)}</option>)}</select></div>
+          {field('year', draft.kind === 'law' ? t('Tahun Peraturan', 'Regulation Year') : t('Tahun Terbit', 'Year'), '2024')}
+        </div>
+        {field('title', t('Judul Sumber', 'Source Title'), t('Tulis judul lengkap sumber…', 'Enter the full source title…'))}
+      </section>
+      <section aria-labelledby="author-fields" className="grid gap-3">
+        <div className={groupTitle}><h2 id="author-fields" className="font-bold">{t('2. Penulis atau Lembaga', '2. Authors or Organizations')}</h2><button type="button" className={`${control} bg-indigo-50 px-3 text-indigo-800 hover:bg-indigo-100`} onClick={() => { focusRow.current = rows.length; onAuthors([...rows, { name: '' }]) }}><Icon name="plus" size={16} />{t('Tambah Penulis', 'Add Author')}</button></div>
+        <div className="grid gap-2">{rows.map((row, i) => {
+          const change = (data: Author) => onAuthors(rows.map((item, j) => i === j ? data : item))
+          return <div key={i} className="grid grid-cols-[minmax(0,1fr)_120px_44px] items-start gap-1.5 sm:gap-2">
+            <label className="min-w-0"><span className="sr-only">{t(`Nama penulis atau lembaga ${i + 1}`, `Author or organization name ${i + 1}`)}</span><input id={`author-name-${i}`} className={`${input} min-w-0 px-2.5`} value={row.name} placeholder={row.organization ? t('Nama lembaga', 'Organization name') : t('Santoso, B.', 'Smith, A.')} aria-describedby="author-help" onChange={event => change({ ...row, name: event.target.value })} /></label>
+            <label><span className="sr-only">{t(`Jenis penulis ${i + 1}`, `Author type ${i + 1}`)}</span><select className={`${input} px-2`} value={row.organization ? 'organization' : 'person'} onChange={event => change({ ...row, organization: event.target.value === 'organization' })}><option value="person">{t('Individu', 'Individual')}</option><option value="organization">{t('Lembaga', 'Organization')}</option></select></label>
+            <button type="button" className="grid size-11 cursor-pointer place-items-center rounded-lg border border-line text-muted hover:bg-red-50 hover:text-red-800" aria-label={t(`Hapus penulis ${i + 1}`, `Remove author ${i + 1}`)} onClick={() => { if (rows.length === 1) document.getElementById('author-name-0')?.focus(); else focusRow.current = Math.min(i, rows.length - 2); onAuthors(rows.length === 1 ? [{ name: '' }] : rows.filter((_, j) => i !== j)) }}><Icon name="trash" size={17} /></button>
+          </div>
+        })}</div>
+        <p id="author-help" className="text-sm leading-5 text-muted">{t('Gunakan “Nama Belakang, Inisial” untuk individu, atau nama resmi lengkap untuk lembaga.', 'Use “Last name, Initials” for individuals, or the full official name for organizations.')}</p>
+      </section>
+      <section aria-labelledby="publication-fields" className="grid gap-4">
+        <div className={groupTitle}><h2 id="publication-fields" className="font-bold">{t('3. Detail Publikasi', '3. Publication Details')}</h2></div>
+        {details[draft.kind]}
+        {(showDoi || extraLinks) && field('doi', t('DOI (Opsional)', 'DOI (Optional)'), '10.21009/jtpi.2024.12204')}
+        {(showUrl || extraLinks) && field('url', 'URL', 'https://…', 'url')}
+        {(!showDoi || !showUrl) && <button type="button" aria-expanded={extraLinks} onClick={() => setExtraLinks(open => !open)} className="flex min-h-11 w-fit cursor-pointer items-center gap-1.5 rounded-md px-2 text-sm font-semibold text-brand hover:bg-indigo-50"><Icon name={extraLinks ? 'down' : 'plus'} size={16} />{extraLinks ? t('Sembunyikan kolom tautan kosong', 'Hide empty link fields') : t('Tautan tambahan', 'Additional links')}</button>}
+      </section>
+      <div className="flex flex-wrap justify-end gap-2 border-t border-line pt-3"><Button onClick={onCancel}>{t('Batal', 'Cancel')}</Button><Button tone="primary" type="submit">{t('Simpan Referensi', 'Save Reference')}</Button></div>
+    </form>
+    <aside aria-labelledby="live-preview" className={`${formCard} grid gap-3 lg:sticky lg:top-6`}>
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-1"><h2 id="live-preview" className="text-lg font-bold tracking-tight">{t('Pratinjau Sitasi Langsung', 'Live Citation Preview')}</h2><span className="rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-semibold text-emerald-900">Real-time</span></div>
+      {(['APA 7', 'IEEE', 'in-text'] as const).map(format => {
+        const label = format === 'in-text' ? t('Kutipan Dalam Teks', 'In-text Citation') : `Format ${format}`
+        return <section key={format} className="min-w-0 rounded-lg border border-line bg-canvas px-3.5 pb-3.5 pt-1.5 sm:px-4">
+          <div className="flex min-w-0 items-center justify-between gap-2"><h3 className="text-sm font-semibold text-indigo-800">{label}</h3><button type="button" className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-brand enabled:cursor-pointer enabled:hover:bg-indigo-100 disabled:text-muted" disabled={!ready} aria-label={`${t('Salin', 'Copy')} ${label}`} onClick={() => format === 'in-text' ? copy(inText) : copy(plainCitation(draft, format, index), citationHtml(draft, format, index))}><Icon name="copy" size={15} />{t('Salin', 'Copy')}</button></div>
+          <p className={`text-sm leading-6 wrap-anywhere ${format === 'APA 7' && ready ? 'pl-5 -indent-5' : ''} ${format === 'in-text' && ready ? 'font-mono' : ''} ${ready ? 'text-ink' : 'text-muted'}`}>{!ready ? t('Masukkan judul untuk melihat pratinjau.', 'Enter a title to see the preview.') : format === 'in-text' ? inText : <CitationText item={draft} style={format} index={index} />}</p>
+        </section>
+      })}
+    </aside>
+  </div>
+}
+
+export default function App() {
+  const [page, setPage] = useState<Page>('home')
+  const [refs, setRefs] = useState<Ref[]>(examples)
+  const [style, setStyle] = useState<Style>('APA 7')
+  const [lang, setLang] = useState<'id' | 'en'>('id')
+  const [profile, setProfile] = useState('general')
+  const [loaded, setLoaded] = useState(false)
+  const [account, setAccount] = useState(false)
+  const [connected, setConnected] = useState(false)
+  const [drive, setDrive] = useState<DriveState>('idle')
+  const [demoDialog, setDemoDialog] = useState<'login' | 'consent' | 'clear' | 'account' | null>(null)
+  const [loginBusy, setLoginBusy] = useState(false)
+  const [pendingKind, setPendingKind] = useState<Kind | null>(null)
+  const driveTimer = useRef<number | undefined>(undefined)
+  const loginTimer = useRef<number | undefined>(undefined)
+  const [mobile, setMobile] = useState(false)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Kind | 'all'>('all')
+  const [tablePage, setTablePage] = useState(1)
+  const [draft, setDraft] = useState<Ref>(blank)
+  const [baseline, setBaseline] = useState(blank)
+  const [doiFromForm, setDoiFromForm] = useState(false)
+  const [errors, setErrors] = useState<Errors>({})
+  const [dialog, setDialog] = useState<{ kind: 'actions' | 'delete' | 'import'; item: Ref } | null>(null)
+  const [doi, setDoi] = useState('')
+  const [doiState, setDoiState] = useState<{ status: 'idle' | 'loading' | 'error' | 'success'; result?: Ref; message?: string }>({ status: 'idle' })
+  const request = useRef<AbortController | null>(null)
+  const [selected, setSelected] = useState('')
+  const [citationMode, setCitationMode] = useState<'parenthetical' | 'narrative'>('parenthetical')
+  const [toast, setToast] = useState('')
+  const [storageError, setStorageError] = useState(false)
+  const [printReady, setPrintReady] = useState(false)
+  const t = (id: string, en: string) => lang === 'id' ? id : en
+  const kindName = (kind: Kind) => t(...sources[kind].label)
+  const closeLabel = t('Tutup', 'Close')
+  const hasForm = page === 'form' || (page === 'doi' && doiFromForm)
+  const dirty = hasForm && JSON.stringify(draft) !== JSON.stringify(baseline)
+  const leaveMessage = t('Perubahan belum disimpan. Tinggalkan formulir?', 'You have unsaved changes. Leave the form?')
+  const nextNumber = Math.max(maxNumber(refs), load('last-ieee', 0)) + 1
+  useEffect(() => {
+    setPage(pageFromHash())
+    setDraft({ ...blank, authors: [{ name: '' }] })
+    setBaseline({ ...blank, authors: [{ name: '' }] })
+    setRefs(restoreRefs(load('refs', examples)))
+    setStyle(load('style', 'APA 7'))
+    setLang(load('lang', 'id'))
+    setProfile(load('profile', 'general'))
+    setLoaded(true)
+    return () => { window.clearTimeout(driveTimer.current); window.clearTimeout(loginTimer.current) }
+  }, [])
+  useEffect(() => {
+    if (!loaded) return
+    try {
+      for (const [key, value] of Object.entries({ style, lang, profile })) localStorage.setItem(`sitasiku-${key}`, JSON.stringify(value))
+      setStorageError(false)
+    } catch { setStorageError(true) }
+    document.documentElement.lang = lang
+    document.title = 'SitasiKu — ' + (lang === 'id' ? 'Ruang kerja referensi' : 'Reference workspace')
+  }, [loaded, style, lang, profile])
+  useEffect(() => {
+    const onHash = () => {
+      const next = pageFromHash()
+      if (next === page) return
+      if (dirty && !(doiFromForm && next === 'form') && !window.confirm(leaveMessage)) {
+        window.history.replaceState(null, '', `#${page}`)
+        return
+      }
+      if (!(doiFromForm && next === 'form')) {
+        const empty = { ...blank, authors: [{ name: '' }] }
+        setDraft(empty); setBaseline(empty); setErrors({}); setDoiFromForm(false)
+      }
+      setPage(next); setMobile(false)
+    }
+    const onUnload = (event: BeforeUnloadEvent) => { if (dirty) { event.preventDefault(); event.returnValue = '' } }
+    window.addEventListener('hashchange', onHash)
+    if (dirty) window.addEventListener('beforeunload', onUnload)
+    return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('beforeunload', onUnload) }
+  }, [page, dirty, doiFromForm, leaveMessage])
+  useEffect(() => { window.scrollTo(0, 0) }, [page])
+  useEffect(() => { if (toast) { const timeout = window.setTimeout(() => setToast(''), 4200); return () => window.clearTimeout(timeout) } }, [toast])
+  const navigate = (next: Page) => {
+    if (window.location.hash !== `#${next}`) window.history.pushState(null, '', `#${next}`)
+    setPage(next); setMobile(false)
+  }
+  const go = (next: Page) => {
+    if (next !== page && dirty && !window.confirm(leaveMessage)) return
+    if (next !== page && hasForm) {
+      const empty = { ...blank, authors: [{ name: '' }] }
+      setDraft(empty); setBaseline(empty); setErrors({}); setDoiFromForm(false)
+    }
+    navigate(next)
+  }
+  const syncDemo = (result: DriveState = 'synced') => {
+    window.clearTimeout(driveTimer.current)
+    setDrive('syncing')
+    driveTimer.current = window.setTimeout(() => {
+      const state = navigator.onLine ? result : 'offline'
+      setDrive(state)
+      if (state === 'revoked') setConnected(false)
+    }, 650)
+  }
+  const disconnect = () => { window.clearTimeout(driveTimer.current); setConnected(false); setDrive('idle') }
+  const closeDemo = () => { window.clearTimeout(loginTimer.current); setLoginBusy(false); setDemoDialog(null) }
+  const loginDemo = () => {
+    setLoginBusy(true)
+    loginTimer.current = window.setTimeout(() => {
+      setLoginBusy(false)
+      if (!navigator.onLine) { setToast(t('Demo masuk gagal: perangkat sedang offline.', 'Demo sign-in failed: your device is offline.')); setDemoDialog(null); return }
+      setAccount(true)
+      setToast(t('Masuk sebagai akun contoh.', 'Signed in as a sample account.'))
+      if (page === 'home') go('dashboard')
+      setDemoDialog('consent')
+    }, 550)
+  }
+  const drivePanel = (compact = false) => <DrivePanel t={t} account={account} connected={connected} state={drive} onConnect={() => setDemoDialog(account ? 'consent' : 'login')} onDisconnect={disconnect} onSync={syncDemo} compact={compact} />
+  const exportData = () => {
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ refs, style, lang, profile }, null, 2)], { type: 'application/json' }))
+    const anchor = document.createElement('a')
+    anchor.href = url; anchor.download = 'sitasiku-referensi.json'; anchor.click()
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+    setToast(t('File ekspor disiapkan.', 'Export file prepared.'))
+  }
+  const changeKind = (kind: Kind) => {
+    if (kind === draft.kind) return
+    if (publicationFields[draft.kind].some(field => draft[field])) setPendingKind(kind)
+    else setDraft({ ...draft, kind })
+  }
+  const edit = (item = blank, imported = false) => {
+    if (!imported && dirty && !window.confirm(leaveMessage)) return
+    const authors = getAuthors(item)
+    const next: Ref = { ...item, authors: authors.length ? authors : [{ name: '' }], gazette: item.gazette || (item.kind === 'law' ? item.publisher : '') }
+    setDraft(next); setBaseline(imported ? baseline : next)
+    setErrors({}); setDialog(null); setDoiFromForm(false); navigate('form')
+  }
+  const openFormLookup = () => {
+    request.current?.abort()
+    setDoi(draft.doi); setDoiState({ status: 'idle' }); setDoiFromForm(true); navigate('doi')
+  }
+  const ordered = [...refs].sort((a, b) => style === 'IEEE' ? (a.number ?? 0) - (b.number ?? 0) : (a.author || a.title).localeCompare(b.author || b.title, lang) || a.year.localeCompare(b.year) || a.title.localeCompare(b.title, lang))
+  const exact = refs.find(item => item.id === selected) ?? refs[0]
+  const filtered = refs.filter(item => (filter === 'all' || filter === item.kind) && `${item.title} ${item.author} ${item.year}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const maxPage = Math.max(1, Math.ceil(filtered.length / 6))
+  const currentPage = Math.min(tablePage, maxPage)
+  const count = (kind: Kind) => refs.filter(item => item.kind === kind).length
+  const pageTitle = page === 'form' ? (draft.id ? t('Edit Referensi', 'Edit Reference') : t('Tambah Referensi', 'Add Reference')) : navigation.find(item => item.key === page)?.label[lang === 'id' ? 0 : 1] ?? ''
+  const copy: Copy = async (value, rich) => {
+    try {
+      if (rich && typeof ClipboardItem !== 'undefined' && navigator.clipboard?.write) {
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'text/plain': new Blob([value], { type: 'text/plain' }), 'text/html': new Blob([rich], { type: 'text/html' }) })])
+        } catch { await navigator.clipboard.writeText(value) }
+      } else await navigator.clipboard.writeText(value)
+      setToast(t('Berhasil disalin ke papan klip.', 'Copied to clipboard.'))
+    }
+    catch { setToast(t('Tidak dapat menyalin otomatis. Pilih dan salin teks secara manual.', 'Could not copy automatically. Select and copy the text manually.')) }
+  }
+  const persistRefs = (items: Ref[], newNumber?: number) => {
+    try {
+      if (newNumber !== undefined) localStorage.setItem('sitasiku-last-ieee', JSON.stringify(newNumber))
+      if (load('last-ieee', 0) < maxNumber(refs)) localStorage.setItem('sitasiku-last-ieee', JSON.stringify(maxNumber(refs)))
+      localStorage.setItem('sitasiku-refs', JSON.stringify(items))
+      setRefs(items); setStorageError(false)
+      return true
+    } catch {
+      setStorageError(true)
+      setToast(t('Perubahan tidak tersimpan. Periksa penyimpanan browser dan coba lagi.', 'Changes were not saved. Check browser storage and try again.'))
+      return false
+    }
+  }
+  const save = (event: FormEvent) => {
+    event.preventDefault()
+    const next: typeof errors = {}
+    if (!draft.title.trim()) next.title = t('Judul wajib diisi.', 'Enter a title.')
+    if (!/^\d{4}$/.test(draft.year.trim())) next.year = t('Masukkan tahun dengan 4 angka.', 'Use a four-digit year.')
+    if (draft.url.trim() && !validUrl(draft.url)) next.url = t('Masukkan URL lengkap (https://…).', 'Enter a full URL (https://…).')
+    if (draft.doi.trim() && !validDoi(draft.doi)) next.doi = t('Masukkan DOI seperti 10.1234/contoh.', 'Enter a DOI such as 10.1234/example.')
+    setErrors(next)
+    if (Object.keys(next).length) { document.getElementById(`field-${Object.keys(next)[0]}`)?.focus(); return }
+    if (!loaded) return
+    const clean = Object.fromEntries(Object.entries(draft).map(([key, value]) => [key, typeof value === 'string' ? value.trim() : value])) as Ref
+    clean.authors = getAuthors(draft).map(row => ({ ...row, name: row.name.trim() })).filter(row => row.name)
+    clean.author = clean.authors.map(row => row.name).join('; ')
+    clean.doi = normalizeDoi(clean.doi)
+    const existing = refs.some(item => item.id === clean.id)
+    clean.id = existing ? clean.id : crypto.randomUUID()
+    clean.number = existing ? clean.number : nextNumber
+    const items = existing ? refs.map(item => item.id === clean.id ? clean : item) : [clean, ...refs]
+    if (!persistRefs(items, existing ? undefined : clean.number)) return
+    setDraft(blank); setBaseline(blank); setDoiFromForm(false); setQuery(''); setFilter('all'); setTablePage(1)
+    setToast(t('Referensi berhasil disimpan.', 'Reference saved.')); navigate('references')
+  }
+  const lookup = async (event: FormEvent) => {
+    event.preventDefault()
+    request.current?.abort()
+    const value = normalizeDoi(doi)
+    if (!validDoi(value)) { setDoiState({ status: 'error', message: t('Masukkan DOI yang valid, misalnya 10.1038/nature12373.', 'Enter a valid DOI, for example 10.1038/nature12373.') }); return }
+    const controller = new AbortController()
+    request.current = controller
+    setDoiState({ status: 'loading' })
+    const timer = window.setTimeout(() => controller.abort('timeout'), 12000)
+    try {
+      const response = await fetch(`https://api.crossref.org/works/${encodeURIComponent(value)}`, { signal: controller.signal })
+      if (response.status === 404) { setDoiState({ status: 'error', message: t('DOI tidak ditemukan di Crossref. Anda tetap dapat mengisi data secara manual.', 'DOI not found in Crossref. You can still enter the data manually.') }); return }
+      if (!response.ok) throw new Error()
+      const { message: work } = await response.json()
+      if (controller.signal.aborted) return
+      const kind: Kind = ['book', 'monograph', 'reference-book', 'book-chapter', 'edited-book'].includes(work.type) ? 'book' : work.type === 'dissertation' ? 'thesis' : ['journal-article', 'journal-issue'].includes(work.type) ? 'journal' : 'website'
+      const textTitle = new DOMParser().parseFromString(work.title?.[0] ?? '', 'text/html').body.textContent ?? ''
+      const authors: Author[] = (work.author ?? []).map((a: { given?: string; family?: string; name?: string }) => ({ name: a.name || [a.family, a.given].filter(Boolean).join(', '), organization: Boolean(a.name) })).filter((row: Author) => row.name)
+      const parts: number[] = work.issued?.['date-parts']?.[0] ?? []
+      setDoiState({ status: 'success', result: { ...blank, kind, title: textTitle, authors, author: authors.map(row => row.name).join('; '), year: String(parts[0] ?? ''), published: kind === 'website' && parts.length === 3 ? parts.map(x => String(x).padStart(2, '0')).join('-') : '', publisher: kind === 'thesis' ? work.institution?.[0]?.name ?? work.publisher ?? '' : work.publisher ?? '', journal: work['container-title']?.[0] ?? '', volume: work.volume ?? '', issue: work.issue ?? '', pages: work.page ?? '', url: work.URL ?? '', doi: work.DOI ?? value } })
+    } catch {
+      if (!controller.signal.aborted || controller.signal.reason === 'timeout') setDoiState({ status: 'error', message: t('Crossref tidak dapat dihubungi. Coba lagi atau isi data secara manual.', 'Could not reach Crossref. Try again or enter the data manually.') })
+    } finally { window.clearTimeout(timer) }
+  }
+  const cite = exact ? style === 'IEEE' ? `[${exact.number}]` : apaInText(exact, citationMode === 'narrative', t(' dan ', ' and ')) : ''
+  const bibliography = ordered.map(item => plainCitation(item, style, item.number ?? 1)).join('\n\n')
+  const copyBibliography = () => copy(bibliography, ordered.map(item => citationHtml(item, style, item.number ?? 1)).join(''))
+  const download = () => {
+    setPrintReady(true)
+    setToast(t('Pilih “Simpan sebagai PDF” pada dialog cetak.', 'Choose “Save as PDF” in the print dialog.'))
+    setTimeout(() => window.print(), 100)
+  }
+  const brand = (destination: Page) => <a href={`#${destination}`} onClick={event => { event.preventDefault(); go(destination) }} className="inline-flex min-h-11 items-center gap-2.5 rounded-lg"><span className="grid size-9 place-items-center rounded-[11px] bg-brand text-white shadow-sm"><Icon name="logo" size={20} /></span><span className="text-[21px] font-extrabold tracking-[-0.06em]">Sitasi<span className="text-brand">Ku</span></span></a>
+  const badges = (kind: Kind) => <span className={`inline-flex max-w-full items-center rounded-md px-2.5 py-1 text-xs font-semibold ${sources[kind].color}`}>{kindName(kind)}</span>
+  const empty = (isFiltered = false) => <div className="grid justify-items-center gap-3 px-6 py-12 text-center"><span className="grid size-12 place-items-center rounded-xl bg-indigo-50 text-brand"><Icon name={isFiltered ? 'search' : 'library'} /></span><p className="font-bold">{isFiltered ? t('Tidak ada hasil', 'No results') : t('Belum ada referensi', 'No references yet')}</p><p className="max-w-sm text-sm text-muted">{isFiltered ? t('Coba kata kunci atau jenis sumber lain.', 'Try another keyword or source type.') : t('Tambahkan sumber pertama untuk mulai menyusun sitasi Anda.', 'Add your first source to start creating citations.')}</p>{isFiltered ? <Button onClick={() => { setQuery(''); setFilter('all'); setTablePage(1) }}>{t('Reset filter', 'Reset filters')}</Button> : <Button tone="primary" onClick={() => edit()}><Icon name="plus" size={17} />{t('Tambah Referensi', 'Add Reference')}</Button>}</div>
+  const table = (items: Ref[]) => <>{items.length ? <table className="w-full table-fixed text-left text-sm"><thead className="bg-[#f8f9fd] text-muted"><tr><th scope="col" className="w-[59%] px-4 py-3 font-semibold sm:px-5">{t('Judul Referensi', 'Reference Title')}</th><th scope="col" className="hidden w-[13%] px-2 py-3 font-semibold sm:table-cell">{t('Tahun', 'Year')}</th><th scope="col" className="w-[26%] px-1 py-3 font-semibold sm:w-[19%]">{t('Jenis', 'Type')}</th><th scope="col" className="w-[52px] text-center"><span className="sr-only">{t('Aksi', 'Actions')}</span></th></tr></thead><tbody className="divide-y divide-line">{items.map(item => <tr key={item.id} className="hover:bg-slate-50/70"><td className="px-4 py-3 sm:px-5"><div className="flex items-center gap-3"><span className={`hidden size-9 shrink-0 place-items-center rounded-lg sm:grid ${sources[item.kind].color}`}><Icon name={sources[item.kind].icon} size={17} /></span><button onClick={() => setDialog({ kind: 'actions', item })} title={item.title} aria-label={item.title} className="grid min-h-11 min-w-0 cursor-pointer content-center text-left hover:text-brand"><span className="truncate font-semibold">{item.title}</span><span className="mt-0.5 truncate text-sm text-muted">{item.author || '—'}<span className="sm:hidden">{item.year ? ` · ${item.year}` : ''}</span></span></button></div></td><td className="hidden px-2 text-muted sm:table-cell">{item.year || '—'}</td><td className="px-1">{badges(item.kind)}</td><td className="text-center"><IconButton icon="more" label={`${t('Aksi untuk', 'Actions for')} ${item.title}`} onClick={() => setDialog({ kind: 'actions', item })} /></td></tr>)}</tbody></table> : empty(Boolean(refs.length))}</>
+  const styleSelect = (id: string) => <select id={id} className={input} value={style} onChange={event => setStyle(event.target.value as Style)}><option>APA 7</option><option>IEEE</option></select>
+  const profileSelect = (id: string) => <select id={id} className={input} value={profile} onChange={event => setProfile(event.target.value)}><option value="general">{t('Umum (standar)', 'General (standard)')}</option><option value="campus">{t('Kampus · spasi ganda', 'Campus · double-spaced')}</option></select>
+  const fieldLabel = 'mb-2 block text-sm font-semibold'
+  const heading = (title: string, description: string, action?: ReactNode) => <div className="mb-6 flex flex-wrap items-end justify-between gap-4"><div><h1 className="text-[32px] leading-tight font-extrabold tracking-[-0.045em]">{title}</h1><p className="mt-2 text-sm leading-relaxed text-muted">{description}</p></div>{action}</div>
+  const addButton = <Button tone="primary" onClick={() => edit()}><Icon name="plus" size={18} />{t('Tambah Referensi', 'Add Reference')}</Button>
+  const sections = {
+    profiles: <>{heading(t('Profil Pedoman', 'Guideline Profiles'), t('Pilih tata letak daftar pustaka sebelum mengekspor.', 'Choose a bibliography layout before exporting.'))}<section className={`${card} grid max-w-3xl gap-4 p-5 sm:p-6`}><label htmlFor="guide-profile" className="text-sm font-semibold">{t('Profil aktif', 'Active profile')}</label>{profileSelect('guide-profile')}<div className="rounded-xl bg-indigo-50 p-4 text-sm leading-6 text-indigo-950">{profile === 'campus' ? t('Profil kampus menerapkan spasi ganda pada pratinjau dan hasil cetak.', 'The campus profile uses double spacing in preview and print.') : t('Profil umum menggunakan spasi standar.', 'The general profile uses standard spacing.')}</div><p className="text-sm text-muted">{t('Periksa kembali hasil dengan pedoman resmi kampus.', 'Check the output against your official campus guide.')}</p><div><Button tone="primary" onClick={() => go('bibliography')}>{t('Buka Daftar Pustaka', 'Open Bibliography')}<Icon name="arrow" size={17} /></Button></div></section></>,
+    dashboard: <>{heading(t('Dasbor', 'Dashboard'), t('Ringkasan ruang kerja referensi akademik Anda.', 'An overview of your academic reference workspace.'), addButton)}
+      <section className="relative isolate overflow-hidden rounded-[20px] border border-[#e2dcff] bg-[#f0edff] px-6 py-7 sm:px-8 sm:py-8 lg:flex lg:min-h-[224px] lg:items-center">
+        <div className="relative z-10 max-w-[505px] lg:w-[62%]"><span className="inline-flex items-center gap-1.5 rounded-full border border-[#dcd4ff] bg-white/70 px-2.5 py-1 text-xs font-bold tracking-[0.07em] text-indigo-800"><Icon name="spark" size={13} />{t('RUANG KERJA AKADEMIK', 'ACADEMIC WORKSPACE')}</span><h2 className="mt-3 text-[28px] leading-tight font-extrabold tracking-[-0.045em] text-[#24204e] sm:text-[34px]">{t('Selamat datang di SitasiKu!', 'Welcome to SitasiKu!')}</h2><p className="mt-2 max-w-[360px] text-sm leading-6 text-[#504875]">{t('Kelola referensi, buat kutipan, dan susun daftar pustaka dalam satu ruang kerja.', 'Manage references, create citations, and build your bibliography in one workspace.')}</p><div className="mt-3"><button onClick={() => go('doi')} className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-lg text-sm font-bold text-indigo-800 hover:underline"><Icon name="search" size={17} />{t('Temukan referensi lewat DOI', 'Find a reference by DOI')}<Icon name="arrow" size={16} /></button></div></div>
+        <div className="pointer-events-none absolute -right-2 bottom-0 hidden w-[34%] min-w-[230px] md:block lg:right-7 lg:w-[32%]"><BookArt /></div>
+      </section>
+      <section className="mt-7" aria-labelledby="overview"><div className="mb-3 flex flex-wrap items-baseline justify-between gap-2"><h2 id="overview" className="text-lg font-bold tracking-tight">{t('Ringkasan Referensi', 'Reference Overview')}</h2><span className="text-sm text-muted">{t('Berdasarkan jenis sumber', 'By source type')}</span></div><div className="grid grid-cols-2 gap-3 xl:grid-cols-4 xl:gap-4">
+        {([{ icon: 'library', color: 'bg-indigo-100 text-indigo-800', label: t('Total Referensi', 'Total References'), value: refs.length }, ...(['book', 'journal'] as const).map(kind => ({ ...sources[kind], label: kindName(kind), value: count(kind) })), { icon: 'globe', color: 'bg-emerald-100 text-emerald-800', label: t('Sumber Lain', 'Other Sources'), value: count('website') + count('thesis') + count('law') }] as { icon: IconName; color: string; label: string; value: number }[]).map(metric => <div key={metric.label} className={`${card} flex min-w-0 items-center gap-3 p-3.5 sm:gap-4 sm:p-4`}><span className={`grid size-10 shrink-0 place-items-center rounded-xl sm:size-11 ${metric.color}`}><Icon name={metric.icon} size={20} /></span><div className="min-w-0"><p className="text-sm leading-tight font-medium text-muted">{metric.label}</p><p className="mt-1 text-[25px] leading-none font-extrabold tracking-tight">{metric.value}</p></div></div>)}
+      </div></section>
+      <div className="mt-6 grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_268px]">
+        <section className={`${card} min-w-0 overflow-hidden`}><div className="flex flex-wrap items-center justify-between gap-x-3 px-5 py-3"><div><h2 className="text-lg font-bold tracking-tight">{t('Referensi Terbaru', 'Recent References')}</h2><p className="mt-1 text-sm text-muted">{t('Sumber yang terakhir ditambahkan.', 'Your most recently added sources.')}</p></div><button onClick={() => go('references')} className="inline-flex min-h-11 cursor-pointer items-center gap-1.5 rounded-lg text-sm font-bold text-brand hover:underline">{t('Lihat semua', 'View all')}<Icon name="arrow" size={16} /></button></div>{table(refs.slice(0, 4))}</section>
+        <section className={`${card} p-4.5`}><span className="grid size-10 place-items-center rounded-xl bg-indigo-100 text-brand"><Icon name="quote" size={19} /></span><h2 className="mt-3 text-lg font-bold tracking-tight">{t('Gaya Sitasi', 'Citation Style')}</h2><p className="mt-1 text-sm leading-5 text-muted">{t('Pilih format untuk kutipan dan daftar pustaka Anda.', 'Choose the format for your citations and bibliography.')}</p><div className="mt-4 grid gap-2" role="group" aria-label={t('Gaya sitasi aktif', 'Active citation style')}>{(['APA 7', 'IEEE'] as const).map(option => <button key={option} onClick={() => setStyle(option)} aria-pressed={style === option} className={`flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 text-sm font-semibold ${style === option ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-line text-muted hover:bg-slate-50'}`}><span>{option}</span>{style === option ? <Icon name="check" size={17} /> : <span className="size-3.5 rounded-full border border-slate-400" />}</button>)}</div></section>
+      </div>
+      <div className="mt-5 grid gap-4 md:grid-cols-2">{drivePanel(true)}<section className={`${card} grid content-start gap-3 p-4.5`}><h2 className="text-lg font-bold">{t('Akses Cepat', 'Quick Actions')}</h2><p className="text-sm text-muted">{t('Lanjutkan dari referensi ke daftar pustaka atau kutipan.', 'Go from references to a bibliography or citation.')}</p><div className="flex flex-wrap gap-2"><Button onClick={() => go('bibliography')}><Icon name="list" size={17} />{t('Daftar Pustaka', 'Bibliography')}</Button><Button onClick={() => go('citation')}><Icon name="quote" size={17} />{t('Buat Kutipan', 'Create Citation')}</Button></div></section></div>
+    </>,
+    references: <>{heading(t('Referensi Saya', 'My References'), t('Cari, filter, dan kelola semua sumber akademik Anda.', 'Search, filter, and manage all your academic sources.'), addButton)}
+      <section className={`${card} overflow-hidden`}><div className="flex flex-wrap items-center gap-3 p-4"><label className="relative min-w-0 flex-1 basis-64"><span className="sr-only">{t('Cari referensi', 'Search references')}</span><span className="pointer-events-none absolute top-3 left-3 text-muted"><Icon name="search" size={18} /></span><input className={`${input} pl-10`} placeholder={t('Cari judul, penulis, atau tahun…', 'Search title, author, or year…')} value={query} onChange={event => { setQuery(event.target.value); setTablePage(1) }} /></label><label className="basis-44"><span className="sr-only">{t('Filter jenis sumber', 'Filter source type')}</span><select className={input} value={filter} onChange={event => { setFilter(event.target.value as Kind | 'all'); setTablePage(1) }}><option value="all">{t('Semua jenis', 'All source types')}</option>{kinds.map(kind => <option key={kind} value={kind}>{kindName(kind)}</option>)}</select></label></div>
+        {table(filtered.slice((currentPage - 1) * 6, currentPage * 6))}
+        {!!filtered.length && <div className="flex items-center justify-between border-t border-line px-4 py-2 text-sm text-muted"><span>{filtered.length} {t('referensi', 'references')}</span><div className="flex items-center gap-1"><IconButton icon="left" label={t('Halaman sebelumnya', 'Previous page')} onClick={() => setTablePage(Math.max(1, currentPage - 1))} /><span>{currentPage} / {maxPage}</span><IconButton icon="right" label={t('Halaman berikutnya', 'Next page')} onClick={() => setTablePage(Math.min(maxPage, currentPage + 1))} /></div></div>}
+      </section></>,
+    form: <ReferenceForm draft={draft} errors={errors} nextNumber={nextNumber} t={t} onField={(field, value) => { setDraft(previous => ({ ...previous, [field]: value })); setErrors(previous => ({ ...previous, [field]: undefined })) }} onAuthors={authors => setDraft(previous => ({ ...previous, authors }))} onKind={changeKind} onCancel={() => go('references')} onSave={save} copy={copy} />,
+    doi: <>{heading(t('Cari DOI', 'DOI Lookup'), t('Ambil metadata referensi langsung dari Crossref.', 'Retrieve reference metadata directly from Crossref.'), <Button onClick={() => { if (doiFromForm) { setDoiFromForm(false); navigate('form') } else edit() }}>{doiFromForm ? t('Kembali ke Formulir', 'Back to Form') : t('Isi manual', 'Enter manually')}</Button>)}<div className={`${card} max-w-3xl p-5 sm:p-6`}><form onSubmit={lookup}><label className={fieldLabel} htmlFor="doi-search">{t('DOI atau tautan DOI', 'DOI or DOI link')}</label><div className="flex flex-wrap gap-2"><input id="doi-search" className={`${input} min-w-0 flex-1 basis-56`} placeholder="10.1038/nature12373" value={doi} onChange={event => { request.current?.abort(); setDoi(event.target.value); setDoiState({ status: 'idle' }) }} aria-describedby="doi-help" /><Button type="submit" tone="primary" disabled={doiState.status === 'loading'}><Icon name="search" size={17} />{doiState.status === 'loading' ? t('Mencari…', 'Searching…') : t('Cari DOI', 'Look up DOI')}</Button></div><p id="doi-help" className="mt-2 text-sm text-muted">{t('Contoh: https://doi.org/10.1038/nature12373', 'Example: https://doi.org/10.1038/nature12373')}</p></form>
+      {doiState.status === 'loading' && <div role="status" className="mt-5 grid gap-2"><span className="sr-only">{t('Mengambil metadata', 'Fetching metadata')}</span><div className="h-5 w-2/3 animate-pulse rounded bg-indigo-100" /><div className="h-5 w-1/2 animate-pulse rounded bg-indigo-50" /></div>}
+      {doiState.status === 'error' && <p role="alert" className="mt-5 rounded-lg bg-red-50 p-3 text-sm text-red-800">{doiState.message}</p>}
+      {doiState.result && <article className="mt-5 rounded-xl border border-line p-4"><div className="mb-2">{badges(doiState.result.kind)}</div><h2 className="text-lg font-bold break-words">{doiState.result.title || t('Judul tidak tersedia', 'Title unavailable')}</h2><p className="mt-1 mb-4 text-sm leading-6 text-muted">{[doiState.result.author, doiState.result.year, doiState.result.journal || doiState.result.publisher, doiState.result.doi].filter(Boolean).join(' · ')}</p><Button tone="primary" onClick={() => doiState.result && setDialog({ kind: 'import', item: doiState.result })}>{t('Gunakan metadata', 'Use metadata')}</Button></article>}
+    </div></>,
+    bibliography: <>{heading(t('Daftar Pustaka', 'Bibliography'), t('Susun dan ekspor daftar pustaka dari koleksi referensi Anda.', 'Build and export a bibliography from your reference collection.'))}<div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]"><section className={`${card} grid gap-4 p-5`}><div><label htmlFor="b-style" className={fieldLabel}>{t('Gaya sitasi', 'Citation style')}</label>{styleSelect('b-style')}</div><div><label htmlFor="b-profile" className={fieldLabel}>{t('Profil pedoman', 'Guideline profile')}</label>{profileSelect('b-profile')}</div><p className="text-sm leading-relaxed text-muted">{t('Profil kampus hanya mengatur spasi. Periksa hasil dengan pedoman resmi kampus Anda.', 'The campus profile only changes spacing. Check the result against your official campus guide.')}</p></section><section className={`${card} min-w-0 overflow-hidden`}><div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-4"><h2 className="font-bold">{t('Pratinjau', 'Preview')}</h2><div className="flex flex-wrap gap-2"><Button disabled={!refs.length} onClick={copyBibliography}><Icon name="copy" size={17} />{t('Salin', 'Copy')}</Button><Button tone="primary" disabled={!refs.length} onClick={download}><Icon name="download" size={17} />{t('Unduh PDF', 'Download PDF')}</Button></div></div>{refs.length ? <div className="p-5 sm:p-7"><h3 className="mb-4 text-center font-bold">{t('Daftar Pustaka', 'References')}</h3><div className="space-y-3">{ordered.map(item => <p key={item.id} className={`pl-5 -indent-5 text-sm wrap-anywhere ${profile === 'campus' ? 'leading-8' : 'leading-6'}`}><CitationText item={item} style={style} index={item.number ?? 1} /></p>)}</div></div> : empty()}</section></div></>,
+    citation: <>{heading(t('Kutipan Dalam Teks', 'In-text Citation'), t('Buat kutipan singkat sesuai gaya sitasi yang Anda pilih.', 'Create short citations in your selected citation style.'))}{refs.length ? <div className={`${card} grid max-w-3xl gap-4 p-5 sm:p-6`}><div><label htmlFor="chosen-ref" className={fieldLabel}>{t('Pilih referensi', 'Choose a reference')}</label><select id="chosen-ref" className={`${input} truncate`} value={exact?.id} onChange={event => setSelected(event.target.value)}>{refs.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select></div><div className="grid gap-4 sm:grid-cols-2"><div><label htmlFor="chosen-style" className={fieldLabel}>{t('Gaya sitasi', 'Citation style')}</label>{styleSelect('chosen-style')}</div>{style === 'APA 7' && <div><label htmlFor="mode" className={fieldLabel}>{t('Format kutipan', 'Citation format')}</label><select id="mode" className={input} value={citationMode} onChange={event => setCitationMode(event.target.value as typeof citationMode)}><option value="parenthetical">{t('Dalam kurung', 'Parenthetical')}</option><option value="narrative">{t('Naratif', 'Narrative')}</option></select></div>}</div><div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-indigo-50 p-4"><p className="min-w-0 font-semibold break-words text-indigo-950">{cite}</p><Button onClick={() => copy(cite)}><Icon name="copy" size={17} />{t('Salin Kutipan', 'Copy Citation')}</Button></div></div> : <div className={card}>{empty()}</div>}</>,
+    settings: <>{heading(t('Pengaturan', 'Settings'), t('Sesuaikan ruang kerja dan preferensi sitasi Anda.', 'Customize your workspace and citation preferences.'))}<div className="grid max-w-3xl gap-4"><section className={`${card} grid gap-4 p-5 sm:p-6`}><h2 className="text-lg font-bold">{t('Preferensi', 'Preferences')}</h2><div><label htmlFor="language" className={fieldLabel}>{t('Bahasa', 'Language')}</label><select id="language" className={input} value={lang} onChange={event => setLang(event.target.value as typeof lang)}><option value="id">Bahasa Indonesia</option><option value="en">English</option></select></div><div><label htmlFor="s-style" className={fieldLabel}>{t('Gaya sitasi default', 'Default citation style')}</label>{styleSelect('s-style')}</div><div><label htmlFor="s-profile" className={fieldLabel}>{t('Profil pedoman kampus', 'Campus guideline profile')}</label>{profileSelect('s-profile')}</div><p className="text-sm leading-6 text-muted">{t('Profil kampus mengatur spasi ganda, bukan kepatuhan pada pedoman institusi tertentu.', 'The campus profile applies double spacing; it does not guarantee compliance with a specific institution.')}</p></section><section className={`${card} p-5 sm:p-6`}><h2 className="flex items-center gap-2 text-lg font-bold"><Icon name="shield" />{t('Tentang & Privasi', 'About & Privacy')}</h2><p className="mt-2 text-sm leading-6 text-muted">{t('SitasiKu adalah alat bantu sitasi gratis. Referensi dan preferensi disimpan di browser ini, tanpa akun atau sinkronisasi. DOI yang Anda cari dikirim ke Crossref untuk mengambil metadata. Data lokal hilang jika penyimpanan browser dihapus.', 'SitasiKu is a free citation tool. References and preferences are stored in this browser, without an account or sync. DOI searches are sent to Crossref to retrieve metadata. Clearing browser storage removes local data.')}</p></section></div></>,
+  }
+  return <>
+    <div className="min-h-screen bg-canvas font-sans text-ink print:hidden">
+      {page === 'home' ? <div className="bg-white"><header className="border-b border-line"><div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-3">{brand('home')}<div className="flex flex-wrap gap-2"><Button onClick={() => setDemoDialog(account ? 'account' : 'login')}><GoogleMark />{account ? t('Akun Demo', 'Demo Account') : t('Masuk dengan Google · Demo', 'Sign in with Google · Demo')}</Button><Button onClick={() => go('dashboard')}>{t('Buka Dasbor', 'Open Dashboard')}<Icon name="arrow" size={17} /></Button></div></div></header>
+        <main><section className="mx-auto grid max-w-6xl items-center gap-8 px-5 py-12 md:grid-cols-2 md:py-24"><div><span className="inline-flex items-center gap-2 rounded-full bg-indigo-50 px-3 py-1.5 text-xs font-bold tracking-wider text-indigo-800"><Icon name="spark" size={14} />{t('ALAT SITASI AKADEMIK GRATIS', 'FREE ACADEMIC CITATION TOOL')}</span><h1 className="mt-5 text-4xl leading-[1.06] font-extrabold tracking-[-0.06em] sm:text-6xl">{t('Buat Daftar Pustaka Lebih Mudah dan Cepat', 'Build Your Bibliography Faster and Easier')}</h1><p className="mt-5 max-w-md text-base leading-7 text-muted">{t('Kelola sumber akademik, buat kutipan APA 7 atau IEEE, dan susun daftar pustaka tanpa perlu membuat akun.', 'Manage academic sources, create APA 7 or IEEE citations, and build a bibliography without creating an account.')}</p><div className="mt-6"><Button tone="primary" onClick={() => go('dashboard')}>{t('Mulai Sekarang', 'Get Started')}<Icon name="arrow" size={18} /></Button></div></div>
+          <div className="rounded-3xl border border-indigo-100 bg-[#f0edff] p-5 sm:p-8"><div className="mx-auto max-w-[300px]"><BookArt id="home" /></div><div className={`${card} overflow-hidden`}><div className="flex items-center gap-2 border-b border-line p-4 font-bold"><Icon name="library" size={18} />{t('Pratinjau Referensi', 'Reference Preview')}</div>{examples.slice(0, 2).map(item => <div key={item.id} className="flex items-center justify-between gap-2 border-b border-line p-4 text-sm last:border-0"><span className="font-semibold">{item.title}</span>{badges(item.kind)}</div>)}</div></div></section>
+          <section className="border-y border-line bg-canvas"><div className="mx-auto max-w-6xl px-5 py-12"><h2 className="mb-5 text-2xl font-bold tracking-tight">{t('Dari sumber ke daftar pustaka', 'From sources to bibliography')}</h2><div className="grid gap-4 md:grid-cols-3">{([{ icon: 'library', title: t('Kelola Referensi', 'Manage References'), words: t('Simpan, cari, dan filter sumber di browser Anda.', 'Save, find, and filter sources in your browser.') }, { icon: 'search', title: t('Impor lewat DOI', 'Import by DOI'), words: t('Ambil metadata dari Crossref dan periksa sebelum menyimpan.', 'Retrieve Crossref metadata and review it before saving.') }, { icon: 'quote', title: t('Kutip & Ekspor', 'Cite & Export'), words: t('Buat kutipan APA 7 atau IEEE dan simpan daftar pustaka sebagai PDF.', 'Create APA 7 or IEEE citations and save your bibliography as a PDF.') }] as { icon: IconName; title: string; words: string }[]).map(item => <article key={item.title} className={`${card} p-5`}><span className="grid size-10 place-items-center rounded-xl bg-indigo-100 text-brand"><Icon name={item.icon} /></span><h3 className="mt-3 font-bold">{item.title}</h3><p className="mt-1 text-sm leading-6 text-muted">{item.words}</p></article>)}</div></div></section></main><footer className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-5 py-5 text-sm text-muted">{brand('home')}<span>{t('Untuk mahasiswa, dosen, dan peneliti.', 'For students, educators, and researchers.')}</span><Button onClick={() => go('settings')}>{t('Privasi', 'Privacy')}</Button></footer></div>
+      : <div className="relative min-h-screen lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
+        <aside id="navigation" className={`${mobile ? 'block max-lg:absolute max-lg:inset-x-0 max-lg:top-16 max-lg:z-20 max-lg:border-b max-lg:shadow-xl' : 'hidden'} border-r border-line bg-white lg:sticky lg:top-0 lg:flex lg:h-screen lg:flex-col lg:overflow-y-auto`}><div className="hidden h-[72px] shrink-0 items-center border-b border-line px-6 lg:flex">{brand('home')}</div>
+          <nav aria-label={t('Navigasi utama', 'Main navigation')} className="grid gap-1 px-4 py-5"><p className="mb-1 px-3 text-xs font-bold tracking-[0.12em] text-muted">{t('RUANG KERJA', 'WORKSPACE')}</p>{navigation.map((item, i) => { const active = page === item.key; return <div key={item.key}>{i === 3 && <p className="mt-4 mb-2 px-3 text-xs font-bold tracking-[0.12em] text-muted">{t('ALAT SITASI', 'CITATION TOOLS')}</p>}{i === 6 && <div className="my-4 border-t border-line" />}<a href={`#${item.key}`} onClick={event => { event.preventDefault(); go(item.key) }} aria-current={active ? 'page' : undefined} className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm ${active ? 'bg-[#eeedff] font-bold text-indigo-800' : 'font-medium text-muted hover:bg-slate-50 hover:text-ink'}`}><Icon name={item.icon} size={18} />{t(...item.label)}</a>{i === 1 && <button onClick={() => edit()} aria-current={page === 'form' ? 'page' : undefined} className={`mt-1 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-sm ${page === 'form' ? 'bg-indigo-50 font-bold text-indigo-800' : 'font-medium text-muted hover:bg-slate-50'}`}><Icon name="plus" size={18} />{t('Tambah Referensi', 'Add Reference')}</button>}</div> })}</nav>
+          <div className="mt-auto px-4 pb-4"><div className="rounded-xl border border-line bg-[#f8f9fd] p-3"><div className="flex items-center gap-2 text-sm font-bold"><Icon name="shield" size={17} />{t('Penyimpanan lokal', 'Local storage')}</div><p className="mt-1.5 text-sm leading-5 text-muted">{t('Data tersimpan di browser ini.', 'Data is stored in this browser.')}</p></div><a href="#home" onClick={event => { event.preventDefault(); go('home') }} className="mt-2 flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-muted hover:text-brand"><Icon name="external" size={16} />{t('Tentang SitasiKu', 'About SitasiKu')}</a></div>
+        </aside>
+        <div className="min-w-0"><header className={`flex min-h-[64px] items-center justify-between gap-2 border-b border-line bg-white px-4 sm:px-7 lg:h-[72px] lg:px-8 ${page === 'form' ? 'lg:hidden' : ''}`}><div className="flex min-w-0 items-center gap-2 lg:hidden"><button aria-label={t('Menu navigasi', 'Navigation menu')} aria-expanded={mobile} aria-controls="navigation" onClick={() => setMobile(!mobile)} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-muted hover:bg-indigo-50"><Icon name={mobile ? 'close' : 'menu'} /></button>{brand('home')}</div><div className="hidden items-center gap-2 text-sm lg:flex"><span className="text-muted">{t('Ruang Kerja', 'Workspace')}</span><Icon name="right" size={14} /><span className="font-semibold">{pageTitle}</span></div><button aria-label={account ? t('Buka menu akun demo', 'Open demo account menu') : t('Buka demo masuk Google', 'Open Google sign-in demo')} onClick={() => setDemoDialog(account ? 'account' : 'login')} className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-line px-3 text-sm font-semibold hover:bg-slate-50">{account ? <span className="grid size-6 place-items-center rounded-full bg-indigo-100 text-xs text-indigo-900">MD</span> : <GoogleMark />}<span className="hidden sm:inline">{account ? t('Akun Demo', 'Demo Account') : t('Masuk · Demo', 'Sign in · Demo')}</span><Icon name="down" size={14} /></button></header>
+          {page === 'form' && <div className="border-b border-line bg-white"><div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6"><div><h1 className="text-2xl font-bold tracking-tight">{pageTitle}</h1><p className="mt-0.5 text-sm leading-5 text-muted">{t('Isi metadata sumber dan lihat pratinjau sitasi secara langsung.', 'Enter source details and preview citations as you type.')}</p></div><Button onClick={openFormLookup}><span className="text-brand"><Icon name="search" size={17} /></span>{t('Isi Otomatis via DOI', 'Autofill by DOI')}</Button></div></div>}
+          <main className={`mx-auto w-full max-w-[1200px] px-4 py-6 ${page === 'form' ? 'sm:px-6' : 'sm:px-7 lg:px-8 lg:py-7'}`}>{storageError && <p role="alert" className="mb-4 rounded-lg bg-amber-100 p-3 text-sm text-amber-950">{t('Penyimpanan browser tidak tersedia. Referensi tidak berubah jika gagal disimpan.', 'Browser storage is unavailable. References are unchanged if saving fails.')}</p>}{sections[page]}
+            {page === 'settings' && <div className="mt-4 grid max-w-3xl gap-4">{drivePanel()}<section className={`${card} p-5 sm:p-6`}><h2 className="text-lg font-bold">{t('Data Lokal', 'Local Data')}</h2><p className="mt-2 text-sm text-muted">{t('Ekspor salinan referensi atau hapus koleksi di browser ini.', 'Export a copy of your references or remove the collection from this browser.')}</p><div className="mt-4 flex flex-wrap gap-2"><Button onClick={exportData}><Icon name="download" size={17} />{t('Ekspor JSON', 'Export JSON')}</Button><Button tone="danger" disabled={!refs.length} onClick={() => setDemoDialog('clear')}>{t('Hapus Semua Referensi', 'Delete All References')}</Button></div></section></div>}
+          </main>
+        </div>
+      </div>}
+      {demoDialog && <Modal title={demoDialog === 'login' ? t('Masuk dengan Google · Demo', 'Sign in with Google · Demo') : demoDialog === 'consent' ? t('Akses Google Drive · Demo', 'Google Drive access · Demo') : demoDialog === 'clear' ? t('Hapus semua referensi lokal?', 'Delete all local references?') : t('Akun Google · Demo', 'Google Account · Demo')} close={closeDemo} closeLabel={closeLabel}>
+        {demoDialog === 'login' ? <><p className="text-sm leading-6 text-muted">{t('Di versi lengkap, Google digunakan untuk identitas dan menghubungkan Drive. Di sini Anda hanya mencoba akun contoh. Anda tidak perlu memasukkan email atau kata sandi.', 'In the full version, Google identifies your account and connects Drive. Here you only try a sample account. No email or password is needed.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button disabled={loginBusy} onClick={loginDemo}><GoogleMark />{loginBusy ? t('Memuat demo…', 'Loading demo…') : t('Lanjutkan dengan Google · Demo', 'Continue with Google · Demo')}</Button><Button onClick={closeDemo}>{t('Batal', 'Cancel')}</Button></div></> :
+          demoDialog === 'consent' ? <><p className="text-sm leading-6 text-muted">{t('Pada versi lengkap, SitasiKu akan meminta izin untuk mengelola file yang dibuatnya sendiri di Drive. Demo ini tidak meminta izin sungguhan atau mengirim data.', 'In the full version, SitasiKu will request permission to manage files it creates in Drive. This demo does not request real permission or send data.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button tone="primary" onClick={() => { setConnected(true); syncDemo(); closeDemo() }}>{t('Izinkan · Demo', 'Allow · Demo')}</Button><Button onClick={() => { closeDemo(); setToast(t('Izin Drive tidak diberikan dalam demo.', 'Drive permission was not granted in the demo.')) }}>{t('Tolak', 'Decline')}</Button></div></> :
+          demoDialog === 'clear' ? <><p className="text-sm leading-6 text-muted">{t('Koleksi dalam browser ini akan dihapus. Ekspor salinan jika Anda ingin menyimpannya.', 'Your collection in this browser will be removed. Export a copy if you want to keep it.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button onClick={closeDemo}>{t('Batal', 'Cancel')}</Button><Button tone="danger" onClick={() => { if (!persistRefs([])) return; setSelected(''); closeDemo(); setToast(t('Koleksi lokal dihapus.', 'Local collection removed.')) }}>{t('Hapus Koleksi', 'Delete Collection')}</Button></div></> :
+          <><div className="flex items-center gap-3"><span className="grid size-11 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-900">MD</span><p className="text-sm font-semibold">{t('Mahasiswa Demo', 'Demo Student')}</p></div><div className="mt-5 flex flex-wrap gap-2"><Button onClick={() => { closeDemo(); go('settings') }}>{t('Kelola Drive', 'Manage Drive')}</Button><Button onClick={() => { setAccount(false); disconnect(); closeDemo(); setToast(t('Keluar dari akun demo.', 'Signed out of demo account.')) }}>{t('Keluar', 'Sign Out')}</Button></div></>}
+      </Modal>}
+      {pendingKind && <Modal title={t('Ganti jenis sumber?', 'Change source type?')} close={() => setPendingKind(null)} closeLabel={closeLabel}><p className="text-sm leading-6 text-muted">{t('Detail publikasi khusus jenis sumber saat ini akan dihapus. Judul, penulis, tahun, URL, dan DOI tetap tersimpan di formulir.', 'Publication fields specific to the current source type will be cleared. Title, author, year, URL, and DOI will stay in the form.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button onClick={() => setPendingKind(null)}>{t('Batal', 'Cancel')}</Button><Button tone="primary" onClick={() => { setDraft({ ...draft, ...Object.fromEntries(publicationFields[draft.kind].map(field => [field, ''])), kind: pendingKind }); setPendingKind(null) }}>{t('Ganti Jenis', 'Change Type')}</Button></div></Modal>}
+      {dialog && <Modal title={dialog.kind === 'delete' ? t('Hapus referensi?', 'Delete reference?') : dialog.kind === 'import' ? t('Gunakan metadata Crossref?', 'Use Crossref metadata?') : t('Detail Referensi', 'Reference Details')} close={() => setDialog(null)} closeLabel={closeLabel}>
+        {dialog.kind === 'actions' ? <><div className="mb-2">{badges(dialog.item.kind)}</div><p className="text-lg font-bold wrap-anywhere">{dialog.item.title}</p><p className="mt-2 text-sm leading-6 text-muted">{[dialog.item.author, dialog.item.year].filter(Boolean).join(' · ')}</p><p className="mt-3 rounded-lg bg-canvas p-3 text-sm leading-6 wrap-anywhere"><CitationText item={dialog.item} style={style} index={dialog.item.number ?? 1} /></p><div className="mt-5 flex flex-wrap gap-2"><Button tone="primary" onClick={() => edit(dialog.item)}>{t('Edit Referensi', 'Edit Reference')}</Button><Button tone="danger" onClick={() => setDialog({ kind: 'delete', item: dialog.item })}>{t('Hapus', 'Delete')}</Button></div></>
+        : <><p className="text-sm leading-6 wrap-anywhere text-muted">{dialog.kind === 'delete' ? t(`“${dialog.item.title}” akan dihapus dari koleksi. Tindakan ini tidak dapat dibatalkan.`, `“${dialog.item.title}” will be removed from the collection. This cannot be undone.`) : doiFromForm && (dirty || draft.id) ? t('Metadata baru akan mengganti isian formulir. Periksa kembali sebelum menyimpan referensi.', 'The new metadata will replace the form values. Review it before saving the reference.') : t('Metadata akan diisikan ke formulir. Periksa kembali sebelum menyimpan referensi.', 'The metadata will fill in the form. Review it before saving the reference.')}</p><div className="mt-5 flex flex-wrap justify-end gap-2"><Button onClick={() => setDialog(null)}>{t('Batal', 'Cancel')}</Button><Button tone={dialog.kind === 'delete' ? 'danger' : 'primary'} onClick={() => { if (dialog.kind === 'delete') { if (!persistRefs(refs.filter(item => item.id !== dialog.item.id))) return; setDialog(null); setToast(t('Referensi dihapus.', 'Reference deleted.')) } else edit({ ...dialog.item, id: doiFromForm ? draft.id : '', number: doiFromForm ? draft.number : undefined }, true) }}>{dialog.kind === 'delete' ? t('Hapus Referensi', 'Delete Reference') : t('Isi Formulir', 'Fill Form')}</Button></div></>}
+      </Modal>}
+      {toast && <div role="status" className="fixed right-4 bottom-4 z-30 flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-xl border border-line bg-white py-1 pr-1 pl-4 text-sm font-semibold shadow-lg"><Icon name="info" size={18} /><span>{toast}</span><IconButton icon="close" label={closeLabel} onClick={() => setToast('')} /></div>}
+    </div>
+    {printReady && <div className="hidden bg-white p-8 text-black print:block"><h1 className="mb-6 text-center text-xl font-bold">{t('Daftar Pustaka', 'References')}</h1>{ordered.map(item => <p key={item.id} className={`mb-3 break-inside-avoid pl-6 -indent-6 text-sm wrap-anywhere ${profile === 'campus' ? 'leading-8' : 'leading-6'}`}><CitationText item={item} style={style} index={item.number ?? 1} /></p>)}</div>}
+  </>
+}
