@@ -332,7 +332,9 @@ export default function App() {
     try {
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
-        options: { redirectTo: `${window.location.origin}${window.location.pathname}${window.location.hash || '#home'}` },
+        // OAuth returns its tokens in the URL fragment, so don't append the app's
+        // own hash route here (that would produce an unparsable double fragment).
+        options: { redirectTo: `${window.location.origin}${window.location.pathname}` },
       })
       if (error) throw error
     } catch {
