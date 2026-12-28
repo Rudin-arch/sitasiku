@@ -1,6 +1,6 @@
 import type { Ref } from './citations'
 
-export type Project = { id: string; name: string; refIds: string[] }
+export type Project = { id: string; name: string; refIds: string[]; style?: 'APA 7' | 'IEEE'; profile?: string }
 
 export const projectStorageKey = (userId: string) => `sitasiku-projects-${userId}`
 
@@ -11,7 +11,13 @@ export function restoreProjects(value: unknown): Project[] {
       typeof item.id === 'string' && item.id &&
       typeof item.name === 'string' && item.name.trim() &&
       Array.isArray(item.refIds) && item.refIds.every((id: unknown) => typeof id === 'string')),
-  ).map(item => ({ id: item.id, name: item.name.trim(), refIds: [...new Set(item.refIds)] }))
+  ).map(item => ({
+    id: item.id,
+    name: item.name.trim(),
+    refIds: [...new Set(item.refIds)],
+    style: item.style === 'IEEE' ? 'IEEE' : 'APA 7',
+    profile: item.profile === 'campus' ? 'campus' : 'general',
+  }))
 }
 
 export function referencesForProject(refs: Ref[], projects: Project[], projectId: string) {
@@ -37,7 +43,7 @@ export function mergeProjects(local: Project[], remote: Project[]) {
       merged.set(project.id, { ...project, refIds: [...project.refIds] })
       continue
     }
-    merged.set(project.id, { ...current, refIds: [...new Set([...current.refIds, ...project.refIds])] })
+    merged.set(project.id, { ...current, refIds: [...new Set([...current.refIds, ...project.refIds])], style: project.style ?? current.style, profile: project.profile ?? current.profile })
   }
   return [...merged.values()]
 }
