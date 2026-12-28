@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import type { User } from '@supabase/supabase-js'
 import { apaInText, blank, citationParts, getAuthors, kinds, maxNumber, normalizeDoi, plainCitation, restoreRefs, validDoi, validUrl, type Author, type Kind, type Ref, type Style } from './citations'
 import { supabase } from './supabase'
-import { driveFolder, readBackup, saveBackup } from './drive'
+import { driveFolder, readBackup, readProjectsBackup, saveBackup, saveProjectsBackup } from './drive'
 import { mergeReferences, type MergeResult } from './merge'
 import { extractDocumentText, extractDois, isSupportedDocument, MAX_DOCUMENT_BYTES } from './documentImport'
-import { projectStorageKey, referencesForProject, restoreProjects, setProjectReference, type Project } from './projects'
+import { mergeProjects, projectStorageKey, referencesForProject, restoreProjects, setProjectReference, type Project } from './projects'
 
 const paths = {
   logo: 'M12 7v14M3 18V4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v14h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3z',
@@ -37,7 +37,7 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
 
 type Page = 'home' | 'dashboard' | 'references' | 'projects' | 'doi' | 'bibliography' | 'citation' | 'settings' | 'form' | 'profiles'
 type Translator = (id: string, en: string) => string
-type DriveAction = 'save' | 'restore'
+type DriveAction = 'save' | 'restore' | 'projects'
 const pendingDriveKey = 'sitasiku-pending-drive-action'
 const sources: Record<Kind, { label: [string, string]; icon: IconName; color: string }> = {
   book: { label: ['Buku', 'Book'], icon: 'book', color: 'bg-violet-100 text-violet-800' },
@@ -481,6 +481,25 @@ export default function App() {
       setToast(t('Referensi Drive digabungkan tanpa menghapus referensi lokal.', 'Drive references merged without deleting local references.'))
     } catch (error) { driveError(error, 'restore', mayRenew) } finally { setDriveBusy(false) }
   }
+  const syncProjects = async (mayRenew = true) => {
+    if (!user) {
+      setToast(t('Masuk dengan Google untuk menyinkronkan proyek.', 'Sign in with Google to sync projects.'))
+      return
+    }
+    setDriveBusy(true)
+    try {
+      const token = await driveToken()
+      if (!token) { if (mayRenew) await connectDrive('projects'); else driveError(new Error('DRIVE_AUTH'), 'projects', false); return }
+      const remote = await readProjectsBackup(token) ?? []
+      const merged = mergeProjects(projects, remote)
+      await saveProjectsBackup(token, merged)
+      if (!persistProjects(merged)) {
+        setToast(t('Proyek tersimpan di Drive, tetapi browser gagal memperbarui salinan lokal.', 'Projects were saved to Drive, but this browser could not update its local copy.'))
+        return
+      }
+      setToast(t('Proyek disinkronkan dengan Drive akun ini.', 'Projects synced with this account’s Drive.'))
+    } catch (error) { driveError(error, 'projects', mayRenew) } finally { setDriveBusy(false) }
+  }
   useEffect(() => {
     if (!loaded || !authReady || !user || !driveAccess.current) return
     let pending: { action: DriveAction; userId: string; at: number } | null = null
@@ -490,6 +509,7 @@ export default function App() {
     if (pending.userId !== user.id || Date.now() - pending.at > 10 * 60_000) return
     if (pending.action === 'save') void saveDrive(false)
     if (pending.action === 'restore') void restoreDrive(false)
+    if (pending.action === 'projects') void syncProjects(false)
   }, [loaded, authReady, user])
   const drivePanel = () => <DrivePanel t={t} account={account} busy={driveBusy || authBusy} onConnect={() => void loginWithGoogle()} onSave={() => void saveDrive()} onRestore={() => void restoreDrive()} />
   const exportData = () => {
@@ -695,9 +715,9 @@ export default function App() {
         <form onSubmit={createProject} className={`${card} flex flex-wrap items-end gap-3 p-4`}><label className="min-w-48 flex-1"><span className={fieldLabel}>{t('Nama proyek baru', 'New project name')}</span><input className={input} value={newProjectName} maxLength={80} onChange={event => setNewProjectName(event.target.value)} placeholder={t('Contoh: Artikel metode penelitian', 'Example: Research methods paper')} /></label><Button type="submit" tone="primary" disabled={!newProjectName.trim()}><Icon name="plus" size={17} />{t('Buat Proyek', 'Create Project')}</Button></form>
         {projects.length === 0 ? <section className={`${card} p-5 text-sm leading-6 text-muted`}>{t('Belum ada proyek. Buat proyek untuk mengelompokkan referensi tanpa menggandakan atau menghapusnya dari koleksi utama.', 'No projects yet. Create one to group references without duplicating or removing them from your main library.')}</section> : <section className={`${card} grid gap-4 p-4`}>
           <div className="flex flex-wrap items-end gap-3"><label className="min-w-48 flex-1"><span className={fieldLabel}>{t('Kelola proyek', 'Manage project')}</span><select className={input} value={activeProjectId} onChange={event => setActiveProjectId(event.target.value)}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>{activeProject && <Button onClick={() => deleteProject(activeProject)}>{t('Hapus Proyek', 'Delete Project')}</Button>}</div>
-          {activeProject && <><p className="text-sm text-muted">{activeProject.refIds.length} {t('referensi dalam proyek. Pilih dari perpustakaan; melepasnya dari proyek tidak menghapus referensi utama.', 'references in this project. Select from the library; removing one from a project does not delete the main reference.')}</p><div className="max-h-[28rem] overflow-y-auto divide-y divide-line rounded-xl border border-line">{refs.length ? refs.map(ref => <label key={ref.id} className="flex cursor-pointer items-start gap-3 p-3 hover:bg-slate-50"><input className="mt-1 size-4 accent-indigo-700" type="checkbox" checked={activeProject.refIds.includes(ref.id)} onChange={event => updateProjectReferences(activeProject.id, ref.id, event.target.checked)} /><span className="min-w-0"><span className="block font-semibold">{ref.title}</span><span className="mt-0.5 block text-sm text-muted">{[ref.author, ref.year, ref.doi].filter(Boolean).join(' · ') || t('Metadata belum lengkap', 'Incomplete metadata')}</span></span></label>) : <p className="p-4 text-sm text-muted">{t('Koleksi utama belum memiliki referensi.', 'The main library has no references yet.')}</p>}</div><div className="flex flex-wrap gap-2"><Button tone="primary" onClick={() => go('references')}>{t('Buka referensi proyek', 'Open project references')}<Icon name="arrow" size={17} /></Button><Button onClick={() => go('doi')}><Icon name="file" size={17} />{t('Tambah dari PDF / gambar', 'Add from PDF / image')}</Button></div>{documentUploadPanel}</>}
+          {activeProject && <><p className="text-sm text-muted">{activeProject.refIds.length} {t('referensi dalam proyek. Pilih dari perpustakaan; melepasnya dari proyek tidak menghapus referensi utama.', 'references in this project. Select from the library; removing one from a project does not delete the main reference.')}</p><div className="max-h-[28rem] overflow-y-auto divide-y divide-line rounded-xl border border-line">{refs.length ? refs.map(ref => <label key={ref.id} className="flex cursor-pointer items-start gap-3 p-3 hover:bg-slate-50"><input className="mt-1 size-4 accent-indigo-700" type="checkbox" checked={activeProject.refIds.includes(ref.id)} onChange={event => updateProjectReferences(activeProject.id, ref.id, event.target.checked)} /><span className="min-w-0"><span className="block font-semibold">{ref.title}</span><span className="mt-0.5 block text-sm text-muted">{[ref.author, ref.year, ref.doi].filter(Boolean).join(' · ') || t('Metadata belum lengkap', 'Incomplete metadata')}</span></span></label>) : <p className="p-4 text-sm text-muted">{t('Koleksi utama belum memiliki referensi.', 'The main library has no references yet.')}</p>}</div><div className="flex flex-wrap gap-2"><Button tone="primary" onClick={() => go('references')}>{t('Buka referensi proyek', 'Open project references')}<Icon name="arrow" size={17} /></Button><Button onClick={() => go('doi')}><Icon name="file" size={17} />{t('Tambah dari PDF / gambar', 'Add from PDF / image')}</Button><Button disabled={driveBusy || authBusy} onClick={() => void syncProjects()}><Icon name="cloud" size={17} />{driveBusy ? t('Menyinkronkan…', 'Syncing…') : t('Sinkronkan dengan Drive', 'Sync with Drive')}</Button></div><p className="text-xs leading-5 text-muted">{t('Sinkron manual akun ini: Drive Saya/SitasiKu/sitasiku-projects.json. Menyinkronkan akan menggabungkan proyek dan tautan referensinya.', 'Manual sync for this account: My Drive/SitasiKu/sitasiku-projects.json. Sync merges projects and their reference links.')}</p>{documentUploadPanel}</>}
         </section>}
-        <p className="text-sm text-muted">{t('Data proyek disimpan lokal per akun di browser ini dan tidak tersinkron otomatis ke perangkat lain.', 'Project data is stored locally per account in this browser and is not automatically synced to other devices.')}</p>
+        <p className="text-sm text-muted">{t('Data proyek disimpan lokal per akun. Gunakan Sinkronkan dengan Drive untuk menggabungkan proyek antarperangkat secara manual.', 'Project data is stored locally per account. Use Sync with Drive to manually merge projects across devices.')}</p>
       </div>}</>,
     profiles: <>{heading(t('Profil Pedoman', 'Guideline Profiles'), t('Pilih tata letak daftar pustaka sebelum mengekspor.', 'Choose a bibliography layout before exporting.'))}<section className={`${card} grid max-w-3xl gap-4 p-5 sm:p-6`}><label htmlFor="guide-profile" className="text-sm font-semibold">{t('Profil aktif', 'Active profile')}</label>{profileSelect('guide-profile')}<div className="rounded-xl bg-indigo-50 p-4 text-sm leading-6 text-indigo-950">{profile === 'campus' ? t('Profil kampus menerapkan spasi ganda pada pratinjau dan hasil cetak.', 'The campus profile uses double spacing in preview and print.') : t('Profil umum menggunakan spasi standar.', 'The general profile uses standard spacing.')}</div><p className="text-sm text-muted">{t('Periksa kembali hasil dengan pedoman resmi kampus.', 'Check the output against your official campus guide.')}</p><div><Button tone="primary" onClick={() => go('bibliography')}>{t('Buka Daftar Pustaka', 'Open Bibliography')}<Icon name="arrow" size={17} /></Button></div></section></>,
     dashboard: <>{heading(t('Dasbor', 'Dashboard'), t('Ringkasan ruang kerja referensi akademik Anda.', 'An overview of your academic reference workspace.'), addButton)}

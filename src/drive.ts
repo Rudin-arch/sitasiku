@@ -1,7 +1,9 @@
 import { restoreRefs, type Ref, type Style } from './citations.ts'
+import { restoreProjects, type Project } from './projects.ts'
 
 const base = 'https://www.googleapis.com/drive/v3/files'
 const filename = 'sitasiku-references.json'
+const projectsFilename = 'sitasiku-projects.json'
 export const driveFolder = 'SitasiKu'
 
 export type DriveBackup = {
@@ -54,8 +56,8 @@ async function visibleFolder(token: string) {
   return findFile(token, driveFolder, 'root', 'drive', folderMime)
 }
 
-async function visibleBackup(token: string, folderId: string) {
-  return findFile(token, filename, folderId, 'drive')
+async function visibleBackup(token: string, folderId: string, name = filename) {
+  return findFile(token, name, folderId, 'drive')
 }
 
 async function legacyBackup(token: string) {
@@ -117,4 +119,43 @@ export async function readBackup(token: string): Promise<DriveBackup | null> {
     !['APA 7', 'IEEE'].includes(backup.style ?? '') || !['id', 'en'].includes(backup.lang ?? '') ||
     typeof backup.profile !== 'string' || typeof backup.savedAt !== 'string') throw new Error('DRIVE_INVALID')
   return { version: 1, refs: restoreRefs(backup.refs), style: backup.style!, lang: backup.lang!, profile: backup.profile, savedAt: backup.savedAt }
+}
+
+export type ProjectsBackup = { version: 1; projects: Project[]; savedAt: string }
+
+export async function readProjectsBackup(token: string): Promise<Project[] | null> {
+  const folder = await visibleFolder(token)
+  if (!folder) return null
+  const file = await visibleBackup(token, folder.id, projectsFilename)
+  if (!file) return null
+  const data = await getFile(token, file.id)
+  if (!data || typeof data !== 'object') throw new Error('DRIVE_INVALID')
+  const backup = data as Partial<ProjectsBackup>
+  if (backup.version !== 1 || !Array.isArray(backup.projects) || typeof backup.savedAt !== 'string') throw new Error('DRIVE_INVALID')
+  return restoreProjects(backup.projects)
+}
+
+export async function saveProjectsBackup(token: string, projects: Project[]) {
+  const folder = await visibleFolder(token) ?? await createFile(token, {
+    name: driveFolder, mimeType: folderMime, parents: ['root'],
+  })
+  const existing = await visibleBackup(token, folder.id, projectsFilename)
+  const content = JSON.stringify({ version: 1, projects, savedAt: new Date().toISOString() } satisfies ProjectsBackup)
+  let id: string
+  if (existing) {
+    await driveRequest(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(existing.id)}?uploadType=media`, token, {
+      method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: content,
+    })
+    id = existing.id
+  } else {
+    const boundary = `sitasiku-projects-${crypto.randomUUID()}`
+    const body = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name: projectsFilename, parents: [folder.id], mimeType: 'application/json' })}\r\n--${boundary}\r\nContent-Type: application/json\r\n\r\n${content}\r\n--${boundary}--`
+    const response = await driveRequest(`https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id`, token, {
+      method: 'POST', headers: { 'Content-Type': `multipart/related; boundary=${boundary}` }, body,
+    })
+    const created = await response.json() as { id?: string }
+    if (!created.id) throw new Error('DRIVE_INVALID')
+    id = created.id
+  }
+  if (JSON.stringify(await getFile(token, id)) !== content) throw new Error('DRIVE_VERIFY')
 }

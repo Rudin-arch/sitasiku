@@ -28,3 +28,16 @@ export function setProjectReference(project: Project, refId: string, included: b
   else refIds.delete(refId)
   return { ...project, refIds: [...refIds] }
 }
+
+export function mergeProjects(local: Project[], remote: Project[]) {
+  const merged = new Map(local.map(project => [project.id, { ...project, refIds: [...project.refIds] }]))
+  for (const project of remote) {
+    const current = merged.get(project.id)
+    if (!current) {
+      merged.set(project.id, { ...project, refIds: [...project.refIds] })
+      continue
+    }
+    merged.set(project.id, { ...current, refIds: [...new Set([...current.refIds, ...project.refIds])] })
+  }
+  return [...merged.values()]
+}
