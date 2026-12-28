@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { projectStorageKey, referencesForProject, restoreProjects, setProjectReference } from '../src/projects.ts'
+import { mergeProjects, projectStorageKey, referencesForProject, restoreProjects, setProjectReference } from '../src/projects.ts'
 
 const ref = id => ({ id, title: id })
 
@@ -29,4 +29,15 @@ test('restores only valid projects and de-duplicates reference IDs', () => {
     { id: '', name: 'Bad', refIds: [] },
     null,
   ]), [{ id: 'p', name: 'Project', refIds: ['x'] }])
+})
+
+test('merges manual Drive sync by project ID and unions reference membership', () => {
+  const local = [{ id: 'same', name: 'Paper', refIds: ['a'] }, { id: 'local', name: 'Local', refIds: [] }]
+  const remote = [{ id: 'same', name: 'Paper', refIds: ['b', 'a'] }, { id: 'remote', name: 'Remote', refIds: ['c'] }]
+  assert.deepEqual(mergeProjects(local, remote), [
+    { id: 'same', name: 'Paper', refIds: ['a', 'b'] },
+    { id: 'local', name: 'Local', refIds: [] },
+    { id: 'remote', name: 'Remote', refIds: ['c'] },
+  ])
+  assert.deepEqual(local[0].refIds, ['a'])
 })

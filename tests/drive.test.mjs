@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readBackup, saveBackup } from '../src/drive.ts'
+import { readBackup, readProjectsBackup, saveBackup, saveProjectsBackup } from '../src/drive.ts'
 
 const old = { version: 1, refs: [], style: 'APA 7', lang: 'id', profile: '', savedAt: '2026-01-01' }
 const newer = { ...old, savedAt: '2026-12-28' }
@@ -68,4 +68,38 @@ test('updates the existing visible file without creating another file', async ()
     assert.deepEqual(await readBackup('test'), newer)
     assert.equal(drive.calls.filter(call => call.method === 'POST').length, 0)
   } finally { drive.restore() }
+})
+
+test('writes and reads project backups in their separate visible Drive file', async () => {
+  const original = globalThis.fetch
+  let stored = null
+  const calls = []
+  globalThis.fetch = async (input, init = {}) => {
+    const url = new URL(input)
+    const method = init.method ?? 'GET'
+    calls.push({ path: url.pathname, q: url.searchParams.get('q'), spaces: url.searchParams.get('spaces'), method })
+    const json = data => new Response(JSON.stringify(data), { headers: { 'Content-Type': 'application/json' } })
+    if (url.pathname === '/drive/v3/files' && method === 'GET') {
+      const q = url.searchParams.get('q') ?? ''
+      if (q.includes('mimeType')) return json({ files: [{ id: 'folder', name: 'SitasiKu' }] })
+      return json({ files: stored ? [{ id: 'project-file', name: 'sitasiku-projects.json' }] : [] })
+    }
+    if (url.pathname === '/upload/drive/v3/files' && method === 'POST') {
+      const parts = String(init.body).split('\r\n\r\n')
+      stored = JSON.parse(parts[parts.length - 1].split('\r\n--')[0])
+      return json({ id: 'project-file' })
+    }
+    if (url.pathname === '/upload/drive/v3/files/project-file' && method === 'PATCH') {
+      stored = JSON.parse(init.body)
+      return json({})
+    }
+    if (url.pathname === '/drive/v3/files/project-file') return json(stored)
+    throw new Error(`Unexpected project Drive request ${method} ${url}`)
+  }
+  try {
+    const projects = [{ id: 'p1', name: 'Artikel', refIds: ['r1', 'r2'] }]
+    assert.equal(await readProjectsBackup('test'), null)
+    await saveProjectsBackup('test', projects)
+    assert.deepEqual(await readProjectsBackup('test'), projects, JSON.stringify({ stored, calls }))
+  } finally { globalThis.fetch = original }
 })
