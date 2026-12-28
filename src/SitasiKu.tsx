@@ -353,7 +353,10 @@ export default function App() {
         provider: 'google',
         // OAuth returns its tokens in the URL fragment, so don't append the app's
         // own hash route here (that would produce an unparsable double fragment).
-        options: { redirectTo: `${window.location.origin}${window.location.pathname}` },
+        options: {
+          redirectTo: `${window.location.origin}${window.location.pathname}`,
+          queryParams: { prompt: 'select_account' },
+        },
       })
       if (error) throw error
     } catch {
