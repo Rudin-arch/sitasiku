@@ -7,6 +7,7 @@ import { mergeReferences, type MergeResult } from './merge'
 import { extractDocumentText, extractDois, isSupportedDocument, MAX_DOCUMENT_BYTES } from './documentImport'
 import { mergeProjects, projectStorageKey, referencesForProject, restoreProjects, setProjectReference, type Project } from './projects'
 import { makeDocx, parseBibtex, parseRis } from './referenceFiles'
+import { emptyWorkspace, readWorkspace, restoreWorkspace, writeWorkspace, type CloudWorkspace, type Workspace } from './workspace'
 
 const paths = {
   logo: 'M12 7v14M3 18V4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v14h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3z',
@@ -20,6 +21,7 @@ const paths = {
   down: 'm6 9 6 6 6-6', left: 'm15 18-6-6 6-6', right: 'm9 18 6-6-6-6',
   book: 'M5 3h14v18H7a2 2 0 0 1 0-4h12M5 19V5a2 2 0 0 1 2-2M9 7h6M9 11h6',
   file: 'M6 3h8l4 4v14H6zM14 3v5h4M9 12h6m-6 4h6',
+  folder: 'M3 6h7l2 2h9v11H3z',
   globe: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM2 12h20m-10-10a17 17 0 0 1 0 20 17 17 0 0 1 0-20Z',
   cap: 'm2 10 10-5 10 5-10 5zM6 12v5c3 3 9 3 12 0v-5m4-2v7',
   scale: 'M12 3v18M5 21h14M3 7h18M6 7l-4 8h8zm12 0-4 8h8z',
@@ -56,7 +58,7 @@ const examples: Ref[] = restoreRefs([
 const navigation: { key: Page; label: [string, string]; icon: IconName }[] = [
   { key: 'dashboard', label: ['Dasbor', 'Dashboard'], icon: 'grid' },
   { key: 'references', label: ['Referensi Saya', 'My References'], icon: 'library' },
-  { key: 'projects', label: ['Proyek Saya', 'My Projects'], icon: 'grid' },
+  { key: 'projects', label: ['Proyek Saya', 'My Projects'], icon: 'folder' },
   { key: 'bibliography', label: ['Daftar Pustaka', 'Bibliography'], icon: 'list' },
   { key: 'citation', label: ['Kutipan Dalam Teks', 'In-text Citation'], icon: 'quote' },
   { key: 'settings', label: ['Pengaturan', 'Settings'], icon: 'settings' },
@@ -218,7 +220,7 @@ function ReferenceForm({ draft, errors, t, nextNumber, onField, onKind, onAuthor
 
 export default function App() {
   const [page, setPage] = useState<Page>('home')
-  const [refs, setRefs] = useState<Ref[]>(examples)
+  const [refs, setRefs] = useState<Ref[]>([])
   const [style, setStyle] = useState<Style>('APA 7')
   const [lang, setLang] = useState<'id' | 'en'>('id')
   const [profile, setProfile] = useState('general')
@@ -226,6 +228,12 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState('')
   const [newProjectName, setNewProjectName] = useState('')
   const [loaded, setLoaded] = useState(false)
+  const [workspaceReady, setWorkspaceReady] = useState(false)
+  const [workspaceLoadError, setWorkspaceLoadError] = useState(false)
+  const [workspaceBusy, setWorkspaceBusy] = useState(false)
+  const [legacyAvailable, setLegacyAvailable] = useState(false)
+  const cloud = useRef<(CloudWorkspace & { userId: string }) | null>(null)
+  const saving = useRef(false)
   const [user, setUser] = useState<User | null>(null)
   const [authReady, setAuthReady] = useState(false)
   const [authBusy, setAuthBusy] = useState(false)
@@ -264,6 +272,7 @@ export default function App() {
   const [openActionId, setOpenActionId] = useState('')
   const [citationMode, setCitationMode] = useState<'parenthetical' | 'narrative'>('parenthetical')
   const [toast, setToast] = useState('')
+  const [toastLogin, setToastLogin] = useState(false)
   const [storageError, setStorageError] = useState(false)
   const [printReady, setPrintReady] = useState(false)
   const [importMessage, setImportMessage] = useState('')
@@ -275,28 +284,48 @@ export default function App() {
   const hasForm = page === 'form' || (page === 'doi' && doiFromForm)
   const dirty = hasForm && JSON.stringify(draft) !== JSON.stringify(baseline)
   const leaveMessage = t('Perubahan belum disimpan. Tinggalkan formulir?', 'You have unsaved changes. Leave the form?')
-  const nextNumber = Math.max(maxNumber(refs), load('last-ieee', 0)) + 1
+  const nextNumber = maxNumber(refs) + 1
   useEffect(() => {
     setPage(pageFromHash())
     setDraft({ ...blank, authors: [{ name: '' }] })
     setBaseline({ ...blank, authors: [{ name: '' }] })
-    setRefs(restoreRefs(load('refs', examples)))
-    setStyle(load('style', 'APA 7'))
-    setLang(load('lang', 'id'))
-    setProfile(load('profile', 'general'))
     setLoaded(true)
   }, [])
   useEffect(() => {
     if (!authReady) return
+    cloud.current = null
+    setWorkspaceReady(false)
+    setWorkspaceLoadError(false)
+    setRefs([])
+    setProjects([])
     setActiveProjectId('')
     setNewProjectName('')
+    setDialog(null)
+    setSelectedCitations([])
+    setDraft({ ...blank, authors: [{ name: '' }] })
+    setBaseline({ ...blank, authors: [{ name: '' }] })
     if (!user) {
-      setProjects([])
+      setWorkspaceReady(true)
       return
     }
-    const savedProjects = restoreProjects(load(projectStorageKey(user.id).slice('sitasiku-'.length), []))
-    setProjects(savedProjects)
-    setActiveProjectId(savedProjects[0]?.id ?? '')
+    let live = true
+    void readWorkspace(user.id).then(result => {
+      if (!live) return
+      cloud.current = { ...result, userId: user.id }
+      setRefs(result.data.refs)
+      setProjects(result.data.projects)
+      setStyle(result.data.style)
+      setLang(result.data.lang)
+      setProfile(result.data.profile)
+      setActiveProjectId(result.data.projects[0]?.id ?? '')
+      setWorkspaceLoadError(false)
+      try { setLegacyAvailable(['sitasiku-refs', projectStorageKey(user.id), 'sitasiku-style', 'sitasiku-lang', 'sitasiku-profile', 'sitasiku-last-ieee'].some(key => localStorage.getItem(key) !== null)) }
+      catch { setLegacyAvailable(false) }
+      setWorkspaceReady(true)
+    }).catch(() => {
+      if (live) { setWorkspaceReady(false); setWorkspaceLoadError(true) }
+    })
+    return () => { live = false }
   }, [authReady, user?.id])
   useEffect(() => {
     if (!supabase) {
@@ -328,13 +357,9 @@ export default function App() {
   }, [])
   useEffect(() => {
     if (!loaded) return
-    try {
-      for (const [key, value] of Object.entries({ style, lang, profile })) localStorage.setItem(`sitasiku-${key}`, JSON.stringify(value))
-      setStorageError(false)
-    } catch { setStorageError(true) }
     document.documentElement.lang = lang
     document.title = 'SitasiKu — ' + (lang === 'id' ? 'Ruang kerja referensi' : 'Reference workspace')
-  }, [loaded, style, lang, profile])
+  }, [loaded, lang])
   useEffect(() => {
     const onHash = () => {
       const next = pageFromHash()
@@ -356,7 +381,7 @@ export default function App() {
     return () => { window.removeEventListener('hashchange', onHash); window.removeEventListener('beforeunload', onUnload) }
   }, [page, dirty, doiFromForm, leaveMessage])
   useEffect(() => { window.scrollTo(0, 0) }, [page])
-  useEffect(() => { if (toast) { const timeout = window.setTimeout(() => setToast(''), 4200); return () => window.clearTimeout(timeout) } }, [toast])
+  useEffect(() => { if (toast) { const timeout = window.setTimeout(() => { setToast(''); setToastLogin(false) }, toastLogin ? 10000 : 4200); return () => window.clearTimeout(timeout) } }, [toast, toastLogin])
   const navigate = (next: Page) => {
     if (window.location.hash !== `#${next}`) window.history.pushState(null, '', `#${next}`)
     setDialog(null); setOpenActionId('')
@@ -449,15 +474,14 @@ export default function App() {
     }
     setToast(t('Operasi Drive gagal. Periksa koneksi dan cadangan terakhir sebelum mencoba lagi.', 'Drive operation failed. Check your connection and latest backup before retrying.'))
   }
-  const applyMergedRefs = (result: MergeResult) => {
-    localStorage.setItem('sitasiku-refs', JSON.stringify(result.refs))
-    localStorage.setItem('sitasiku-last-ieee', JSON.stringify(Math.max(load('last-ieee', 0), maxNumber(result.refs))))
-    setRefs(result.refs)
+  const applyMergedRefs = async (result: MergeResult) => {
+    if (!await persistRefs(result.refs)) return false
     setSelected('')
+    return true
   }
   const mergeConfirmation = (result: MergeResult, saving: boolean) => window.confirm(t(
-    `${saving ? 'Simpan ke Drive' : 'Gabungkan dari Drive'}: ${result.added} referensi baru, ${result.conflicts} versi berbeda akan disimpan sebagai salinan. Referensi lokal tidak dihapus; preferensi lokal tetap berlaku. Lanjutkan?`,
-    `${saving ? 'Save to Drive' : 'Merge from Drive'}: ${result.added} new references, ${result.conflicts} different versions will be kept as copies. Local references will not be deleted; local preferences remain in effect. Continue?`,
+    `${saving ? 'Simpan ke Drive' : 'Gabungkan dari Drive'}: ${result.added} referensi baru, ${result.conflicts} versi berbeda akan disimpan sebagai salinan. Referensi akun tidak dihapus. Lanjutkan?`,
+    `${saving ? 'Save to Drive' : 'Merge from Drive'}: ${result.added} new references, ${result.conflicts} different versions will be kept as copies. Account references will not be deleted. Continue?`,
   ))
   const saveDrive = async (mayRenew = true) => {
     setDriveBusy(true)
@@ -469,8 +493,10 @@ export default function App() {
       if ((result.added || result.conflicts) && !mergeConfirmation(result, true)) return
       await saveBackup(token, { version: 1, refs: result.refs, style, lang, profile, savedAt: new Date().toISOString() })
       if (result.added || result.conflicts) {
-        try { applyMergedRefs(result) }
-        catch { setToast(t('Drive tersimpan, tetapi browser gagal menyimpan gabungan. Jangan ulangi sebelum memeriksa data lokal.', 'Drive saved, but this browser could not save the merge. Check local data before retrying.')); return }
+        if (!await applyMergedRefs(result)) {
+          setToast(t('Drive tersimpan, tetapi Supabase gagal menerima gabungan. Periksa data akun sebelum mencoba lagi.', 'Drive saved, but Supabase could not save the merge. Check account data before retrying.'))
+          return
+        }
       }
       setToast(t(`Cadangan tersimpan di Drive Saya/${driveFolder}/sitasiku-references.json.`, `Backup saved in My Drive/${driveFolder}/sitasiku-references.json.`))
     } catch (error) { driveError(error, 'save', mayRenew) } finally { setDriveBusy(false) }
@@ -483,10 +509,9 @@ export default function App() {
       const backup = await readBackup(token)
       if (!backup) { setToast(t('Belum ada salinan SitasiKu di Drive.', 'No SitasiKu backup found in Drive.')); return }
       const result = mergeReferences(refs, backup.refs)
-      if (!result.added && !result.conflicts) { setToast(t('Referensi lokal sudah mencakup salinan Drive.', 'Local references already include the Drive backup.')); return }
+      if (!result.added && !result.conflicts) { setToast(t('Referensi akun sudah mencakup salinan Drive.', 'Account references already include the Drive backup.')); return }
       if (!mergeConfirmation(result, false)) return
-      applyMergedRefs(result)
-      setToast(t('Referensi Drive digabungkan tanpa menghapus referensi lokal.', 'Drive references merged without deleting local references.'))
+      if (await applyMergedRefs(result)) setToast(t('Referensi Drive digabungkan ke akun.', 'Drive references merged into your account.'))
     } catch (error) { driveError(error, 'restore', mayRenew) } finally { setDriveBusy(false) }
   }
   const syncProjects = async (mayRenew = true) => {
@@ -502,14 +527,14 @@ export default function App() {
       const referenceMerge = mergeReferences(refs, referenceBackup?.refs ?? [])
       if ((referenceMerge.added || referenceMerge.conflicts) && !mergeConfirmation(referenceMerge, true)) return
       await saveBackup(token, { version: 1, refs: referenceMerge.refs, style, lang, profile, savedAt: new Date().toISOString() })
-      if ((referenceMerge.added || referenceMerge.conflicts) && !persistRefs(referenceMerge.refs)) {
-        setToast(t('Referensi sudah tersimpan di Drive, tetapi browser gagal memperbarui koleksi lokal. Periksa sebelum menyinkronkan ulang.', 'References were saved to Drive, but this browser could not update its local library. Check it before syncing again.'))
+      if ((referenceMerge.added || referenceMerge.conflicts) && !await persistRefs(referenceMerge.refs)) {
+        setToast(t('Referensi tersimpan di Drive, tetapi gagal digabungkan ke akun Supabase.', 'References were saved to Drive, but could not be merged into the Supabase account.'))
         return
       }
       const merged = mergeProjects(projects, remote ?? [])
       await saveProjectsBackup(token, merged)
-      if (!persistProjects(merged)) {
-        setToast(t('Proyek tersimpan di Drive, tetapi browser gagal memperbarui salinan lokal.', 'Projects were saved to Drive, but this browser could not update its local copy.'))
+      if (!await persistProjects(merged)) {
+        setToast(t('Proyek tersimpan di Drive, tetapi gagal digabungkan ke akun Supabase.', 'Projects were saved to Drive, but could not be merged into the Supabase account.'))
         return
       }
       setToast(t('Proyek disinkronkan dengan Drive akun ini.', 'Projects synced with this account’s Drive.'))
@@ -572,35 +597,77 @@ export default function App() {
     }
     catch { setToast(t('Tidak dapat menyalin otomatis. Pilih dan salin teks secara manual.', 'Could not copy automatically. Select and copy the text manually.')) }
   }
-  const persistRefs = (items: Ref[], newNumber?: number) => {
+  const persistWorkspace = async (next: Workspace) => {
+    const current = cloud.current
+    if (!user || !current || current.userId !== user.id || saving.current) {
+      setToast(t('Data belum siap atau sedang disimpan. Coba lagi sebentar.', 'Data is loading or being saved. Please try again shortly.'))
+      return false
+    }
+    saving.current = true
+    setWorkspaceBusy(true)
     try {
-      if (newNumber !== undefined) localStorage.setItem('sitasiku-last-ieee', JSON.stringify(newNumber))
-      if (load('last-ieee', 0) < maxNumber(refs)) localStorage.setItem('sitasiku-last-ieee', JSON.stringify(maxNumber(refs)))
-      localStorage.setItem('sitasiku-refs', JSON.stringify(items))
-      setRefs(items); setStorageError(false)
+      const revision = await writeWorkspace(next, current.revision)
+      if (cloud.current !== current) return false
+      cloud.current = { data: next, revision, userId: user.id }
+      setRefs(next.refs)
+      setProjects(next.projects)
+      setStyle(next.style)
+      setLang(next.lang)
+      setProfile(next.profile)
+      setStorageError(false)
       return true
-    } catch {
+    } catch (error) {
       setStorageError(true)
-      setToast(t('Perubahan tidak tersimpan. Periksa penyimpanan browser dan coba lagi.', 'Changes were not saved. Check browser storage and try again.'))
+      if (error instanceof Error && error.message.includes('WORKSPACE_CONFLICT')) {
+        setToast(t('Data akun berubah di perangkat lain. Segarkan halaman sebelum menyimpan lagi.', 'Account data changed on another device. Refresh before saving again.'))
+      } else setToast(t('Gagal menyimpan ke Supabase. Data di layar belum berubah; coba lagi.', 'Could not save to Supabase. On-screen data was not changed; try again.'))
       return false
+    } finally {
+      saving.current = false
+      setWorkspaceBusy(false)
     }
   }
-  const persistProjects = (items: Project[]) => {
-    if (!user) return false
+  const persistRefs = (items: Ref[], _newNumber?: number) => persistWorkspace({ ...(cloud.current?.data ?? emptyWorkspace()), refs: items })
+  const persistProjects = (items: Project[]) => persistWorkspace({ ...(cloud.current?.data ?? emptyWorkspace()), projects: items })
+  const updatePreference = (patch: Partial<Pick<Workspace, 'lang' | 'style' | 'profile'>>) =>
+    persistWorkspace({ ...(cloud.current?.data ?? emptyWorkspace()), ...patch })
+  const importLegacy = async () => {
+    if (!user || !cloud.current) return
+    const rawRefs = load<unknown>('refs', [])
+    const oldRefs = restoreRefs(Array.isArray(rawRefs) ? rawRefs.filter((item): item is Ref => Boolean(item && typeof item === 'object' && typeof item.id === 'string' && typeof item.title === 'string')) : [])
+    const oldProjects = restoreProjects(load(projectStorageKey(user.id).slice('sitasiku-'.length), []))
+    if (!window.confirm(t(
+      `Impor ${oldRefs.length} referensi lama dan ${oldProjects.length} proyek dari browser ini ke akun Google yang sedang masuk? Data lama tidak terikat akun sebelumnya. Salinan browser hanya dihapus setelah data akun terverifikasi.`,
+      `Import ${oldRefs.length} older references and ${oldProjects.length} projects from this browser into the signed-in Google account? Older data was not previously account-bound. The browser copy is deleted only after verifying account data.`,
+    ))) return
+    const mergedRefs = mergeReferences(refs, oldRefs).refs
+    const mergedProjects = mergeProjects(projects, oldProjects)
+    const importedPreferences = cloud.current.revision === 0
+      ? { style: load<Style>('style', 'APA 7'), lang: load<'id' | 'en'>('lang', 'id'), profile: load('profile', 'general') }
+      : {}
+    if (!await persistWorkspace(restoreWorkspace({ ...cloud.current.data, ...importedPreferences, refs: mergedRefs, projects: mergedProjects }))) return
     try {
-      localStorage.setItem(projectStorageKey(user.id), JSON.stringify(items))
-      setProjects(items)
-      return true
+      const verified = await readWorkspace(user.id)
+      if (verified.revision !== cloud.current?.revision || JSON.stringify(verified.data.refs) !== JSON.stringify(restoreRefs(mergedRefs)) ||
+          JSON.stringify(verified.data.projects) !== JSON.stringify(restoreProjects(mergedProjects))) throw new Error('VERIFY_FAILED')
+      const otherProjectKeys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+        .filter(key => key?.startsWith('sitasiku-projects-') && key !== projectStorageKey(user.id))
+      const keys = [projectStorageKey(user.id), 'sitasiku-style', 'sitasiku-lang', 'sitasiku-profile', 'sitasiku-last-ieee']
+      if (!otherProjectKeys.length) keys.push('sitasiku-refs')
+      for (const key of keys) localStorage.removeItem(key)
+      setLegacyAvailable(Boolean(otherProjectKeys.length && localStorage.getItem('sitasiku-refs')))
+      setToast(otherProjectKeys.length
+        ? t('Data akun dipindahkan. Referensi lama di browser dipertahankan untuk proyek akun lain yang belum dimigrasi.', 'Account data was migrated. Older browser references were retained for other accounts with projects not yet migrated.')
+        : t('Data lama berhasil dipindahkan ke akun.', 'Older data was migrated to your account.'))
     } catch {
-      setToast(t('Proyek tidak tersimpan. Periksa penyimpanan browser.', 'Project was not saved. Check browser storage.'))
-      return false
+      setToast(t('Data sudah ditulis, tetapi verifikasi gagal. Salinan browser dipertahankan; coba lagi setelah memeriksa akun.', 'Data was written but verification failed. Browser copies were retained; retry after checking your account.'))
     }
   }
-  const updateActiveProject = (patch: Partial<Pick<Project, 'style' | 'profile'>>) => {
+  const updateActiveProject = async (patch: Partial<Pick<Project, 'style' | 'profile'>>) => {
     if (!activeProjectId) return
-    persistProjects(projects.map(project => project.id === activeProjectId ? { ...project, ...patch } : project))
+    await persistProjects(projects.map(project => project.id === activeProjectId ? { ...project, ...patch } : project))
   }
-  const createProject = (event: FormEvent) => {
+  const createProject = async (event: FormEvent) => {
     event.preventDefault()
     const name = newProjectName.trim()
     if (!user || !name) return
@@ -609,7 +676,7 @@ export default function App() {
       return
     }
     const project: Project = { id: crypto.randomUUID(), name, refIds: [], style: 'APA 7', profile: 'general' }
-    if (!persistProjects([...projects, project])) return
+    if (!await persistProjects([...projects, project])) return
     setNewProjectName('')
     setActiveProjectId(project.id)
   }
@@ -617,13 +684,16 @@ export default function App() {
     if (!user) return false
     return persistProjects(projects.map(project => project.id === projectId ? setProjectReference(project, refId, included) : project))
   }
-  const addReferenceToProject = (item: Ref) => {
+  const addReferenceToProject = async (item: Ref) => {
     const target = activeProjectId || projects[0]?.id
     if (!user || !target) {
-      setToast(t('Masuk dan buat proyek untuk mengelompokkan referensi.', 'Sign in and create a project to group this reference.'))
+      setToast(user
+        ? t('Buat proyek terlebih dahulu untuk mengelompokkan referensi.', 'Create a project first to group this reference.')
+        : t('Masuk dan buat proyek untuk mengelompokkan referensi.', 'Sign in and create a project to group this reference.'))
+      setToastLogin(!user)
       return
     }
-    if (updateProjectReferences(target, item.id, true)) {
+    if (await updateProjectReferences(target, item.id, true)) {
       setActiveProjectId(target)
       setToast(t('Referensi ditambahkan ke proyek.', 'Reference added to project.'))
     }
@@ -632,11 +702,11 @@ export default function App() {
     if (!user || !activeProjectId) return true
     return updateProjectReferences(activeProjectId, refId, true)
   }
-  const deleteProject = (project: Project) => {
+  const deleteProject = async (project: Project) => {
     if (!window.confirm(t(`Hapus proyek “${project.name}”? Referensi di perpustakaan utama tetap ada.`, `Delete project “${project.name}”? References stay in the main library.`))) return
-    if (persistProjects(projects.filter(item => item.id !== project.id)) && activeProjectId === project.id) setActiveProjectId('')
+    if (await persistProjects(projects.filter(item => item.id !== project.id)) && activeProjectId === project.id) setActiveProjectId('')
   }
-  const save = (event: FormEvent) => {
+  const save = async (event: FormEvent) => {
     event.preventDefault()
     const next: typeof errors = {}
     if (!draft.title.trim()) next.title = t('Judul wajib diisi.', 'Enter a title.')
@@ -654,8 +724,9 @@ export default function App() {
     clean.id = existing ? clean.id : crypto.randomUUID()
     clean.number = existing ? clean.number : nextNumber
     const items = existing ? refs.map(item => item.id === clean.id ? clean : item) : [clean, ...refs]
-    if (!persistRefs(items, existing ? undefined : clean.number)) return
-    const linkedToProject = includeInActiveProject(clean.id)
+    const nextProjects = user && activeProjectId ? projects.map(project => project.id === activeProjectId ? setProjectReference(project, clean.id, true) : project) : projects
+    if (!await persistWorkspace({ ...(cloud.current?.data ?? emptyWorkspace()), refs: items, projects: nextProjects })) return
+    const linkedToProject = true
     setDraft(blank); setBaseline(blank); setDoiFromForm(false); setQuery(''); setFilter('all'); setTablePage(1)
     setToast(linkedToProject ? t('Referensi berhasil disimpan.', 'Reference saved.') : t('Referensi tersimpan, tetapi tidak tertaut ke proyek. Tambahkan lewat halaman Proyek.', 'Reference saved, but not linked to the project. Add it from the Projects page.')); navigate('references')
   }
@@ -673,11 +744,8 @@ export default function App() {
     ))
     if (duplicates.length && !window.confirm(t(`${duplicates.length} dari ${imported.length} entri mungkin duplikat. Tetap impor semuanya?`, `${duplicates.length} of ${imported.length} entries may be duplicates. Import all anyway?`))) return
     const items = imported.map((item, index) => ({ ...item, id: crypto.randomUUID(), number: nextNumber + index }))
-    if (!persistRefs([...items, ...refs], nextNumber + items.length - 1)) return
-    if (user && activeProjectId) {
-      const project = projects.find(item => item.id === activeProjectId)
-      if (project) persistProjects(projects.map(item => item.id === project.id ? { ...item, refIds: [...new Set([...item.refIds, ...items.map(ref => ref.id)])] } : item))
-    }
+    const nextProjects = projects.map(project => project.id === activeProjectId ? { ...project, refIds: [...new Set([...project.refIds, ...items.map(ref => ref.id)])] } : project)
+    if (!await persistWorkspace({ ...(cloud.current?.data ?? emptyWorkspace()), refs: [...items, ...refs], projects: nextProjects })) return
     setImportMessage(t(`${items.length} referensi diimpor.${duplicates.length ? ` Periksa ${duplicates.length} kemungkinan duplikat.` : ''}`, `${items.length} references imported.${duplicates.length ? ` Review ${duplicates.length} possible duplicate(s).` : ''}`))
   }
   const lookup = async (event: FormEvent) => {
@@ -772,8 +840,8 @@ export default function App() {
   const badges = (kind: Kind) => <span className={`inline-flex max-w-full items-center rounded-md px-2.5 py-1 text-xs font-semibold ${sources[kind].color}`}>{kindName(kind)}</span>
   const empty = (isFiltered = false) => <div className="grid justify-items-center gap-3 px-6 py-12 text-center"><span className="grid size-12 place-items-center rounded-xl bg-indigo-50 text-brand"><Icon name={isFiltered ? 'search' : 'library'} /></span><p className="font-bold">{isFiltered ? t('Tidak ada hasil', 'No results') : t('Belum ada referensi', 'No references yet')}</p><p className="max-w-sm text-sm text-muted">{isFiltered ? t('Coba kata kunci atau jenis sumber lain.', 'Try another keyword or source type.') : t('Tambahkan sumber pertama untuk mulai menyusun sitasi Anda.', 'Add your first source to start creating citations.')}</p>{isFiltered ? <Button onClick={() => { setQuery(''); setFilter('all'); setTablePage(1) }}>{t('Reset filter', 'Reset filters')}</Button> : <Button tone="primary" onClick={() => edit()}><Icon name="plus" size={17} />{t('Tambah Referensi', 'Add Reference')}</Button>}</div>
   const table = (items: Ref[]) => <>{items.length ? <table className="w-full table-fixed text-left text-sm"><thead className="bg-[#f8f9fd] text-muted"><tr><th scope="col" className="w-[59%] px-4 py-3 font-semibold sm:px-5">{t('Judul Referensi', 'Reference Title')}</th><th scope="col" className="hidden w-[13%] px-2 py-3 font-semibold sm:table-cell">{t('Tahun', 'Year')}</th><th scope="col" className="w-[26%] px-1 py-3 font-semibold sm:w-[19%]">{t('Jenis', 'Type')}</th><th scope="col" className="w-[52px] text-center"><span className="sr-only">{t('Aksi', 'Actions')}</span></th></tr></thead><tbody className="divide-y divide-line">{items.map(item => <tr key={item.id} className="hover:bg-slate-50/70"><td className="px-4 py-3 sm:px-5"><div className="flex items-center gap-3"><span className={`hidden size-9 shrink-0 place-items-center rounded-lg sm:grid ${sources[item.kind].color}`}><Icon name={sources[item.kind].icon} size={17} /></span><button onClick={() => setDialog({ kind: 'actions', item })} title={item.title} aria-label={item.title} className="grid min-h-11 min-w-0 cursor-pointer content-center text-left hover:text-brand"><span className="truncate font-semibold">{item.title}</span><span className="mt-0.5 truncate text-sm text-muted">{item.author || '—'}<span className="sm:hidden">{item.year ? ` · ${item.year}` : ''}</span></span></button></div></td><td className="hidden px-2 text-muted sm:table-cell">{item.year || '—'}</td><td className="px-1">{badges(item.kind)}</td><td className="text-center"><div className="relative inline-block text-left"><button type="button" aria-label={`${t('Aksi untuk', 'Actions for')} ${item.title}`} aria-haspopup="menu" aria-expanded={openActionId === item.id} onClick={() => setOpenActionId(id => id === item.id ? '' : item.id)} onKeyDown={event => { if (event.key === 'Escape') setOpenActionId('') }} className="inline-flex size-11 cursor-pointer items-center justify-center rounded-lg text-muted hover:bg-indigo-50 hover:text-brand"><Icon name="more" size={18} /></button>{openActionId === item.id && <div role="menu" className="absolute right-0 z-30 mt-1 grid min-w-44 rounded-xl border border-line bg-white p-1.5 shadow-lg"><button role="menuitem" className="min-h-10 rounded-lg px-3 text-left text-sm hover:bg-indigo-50" onClick={() => { const value = currentStyle === 'IEEE' ? `[${item.number}]` : apaInText(item, false, t(' dan ', ' and ')); void copy(value); setOpenActionId('') }}>{t('Salin kutipan', 'Copy citation')}</button><button role="menuitem" className="min-h-10 rounded-lg px-3 text-left text-sm hover:bg-indigo-50" onClick={() => { setOpenActionId(''); edit(item) }}>{t('Edit', 'Edit')}</button><button role="menuitem" className="min-h-10 rounded-lg px-3 text-left text-sm hover:bg-indigo-50" onClick={() => { addReferenceToProject(item); setOpenActionId('') }}>{t('Tambah ke proyek', 'Add to project')}</button><button role="menuitem" className="min-h-10 rounded-lg px-3 text-left text-sm text-red-700 hover:bg-red-50" onClick={() => { setOpenActionId(''); setDialog({ kind: 'delete', item }) }}>{t('Hapus', 'Delete')}</button></div>}</div></td></tr>)}</tbody></table> : empty(Boolean(refs.length))}</>
-  const styleSelect = (id: string) => <select id={id} className={input} value={currentStyle} onChange={event => activeProject ? updateActiveProject({ style: event.target.value as Style }) : setStyle(event.target.value as Style)}><option>APA 7</option><option>IEEE</option></select>
-  const profileSelect = (id: string) => <select id={id} className={input} value={currentProfile} onChange={event => activeProject ? updateActiveProject({ profile: event.target.value }) : setProfile(event.target.value)}><option value="general">{t('Umum (standar)', 'General (standard)')}</option><option value="campus">{t('Kampus · spasi ganda', 'Campus · double-spaced')}</option></select>
+  const styleSelect = (id: string) => <select id={id} className={input} value={currentStyle} disabled={workspaceBusy} onChange={event => void (activeProject ? updateActiveProject({ style: event.target.value as Style }) : updatePreference({ style: event.target.value as Style }))}><option>APA 7</option><option>IEEE</option></select>
+  const profileSelect = (id: string) => <select id={id} className={input} value={currentProfile} disabled={workspaceBusy} onChange={event => void (activeProject ? updateActiveProject({ profile: event.target.value }) : updatePreference({ profile: event.target.value }))}><option value="general">{t('Umum (standar)', 'General (standard)')}</option><option value="campus">{t('Kampus · spasi ganda', 'Campus · double-spaced')}</option></select>
   const fieldLabel = 'mb-2 block text-sm font-semibold'
   const heading = (title: string, description: string, action?: ReactNode) => <div className="mb-6 flex flex-wrap items-end justify-between gap-4"><div><h1 className="text-[32px] leading-tight font-extrabold tracking-[-0.045em]">{title}</h1><p className="mt-2 text-sm leading-relaxed text-muted">{description}</p></div>{action}</div>
   const addButton = <div className="relative"><details className="group"><summary className={`${control} cursor-pointer list-none bg-brand text-white hover:bg-indigo-700`}><Icon name="plus" size={18} />{t('Tambah', 'Add')}<Icon name="down" size={15} /></summary><div className="absolute right-0 z-20 mt-2 grid min-w-52 gap-1 rounded-xl border border-line bg-white p-2 shadow-lg"><button className="min-h-10 rounded-lg px-3 text-left text-sm hover:bg-indigo-50" onClick={() => go('doi')}>{t('Impor dari DOI', 'Import by DOI')}</button><button className="min-h-10 rounded-lg px-3 text-left text-sm hover:bg-indigo-50" onClick={() => documentInput.current?.click()}>{t('Unggah PDF / gambar', 'Upload PDF / image')}</button><button className="min-h-10 rounded-lg px-3 text-left text-sm hover:bg-indigo-50" onClick={() => edit()}>{t('Isi manual', 'Enter manually')}</button></div></details></div>
@@ -788,7 +856,7 @@ export default function App() {
           {activeProject && <><p className="text-sm text-muted">{activeProject.refIds.length} {t('referensi dalam proyek. Pilih dari perpustakaan; melepasnya dari proyek tidak menghapus referensi utama.', 'references in this project. Select from the library; removing one from a project does not delete the main reference.')}</p><div className="max-h-[28rem] overflow-y-auto divide-y divide-line rounded-xl border border-line">{refs.length ? refs.map(ref => <label key={ref.id} className="flex cursor-pointer items-start gap-3 p-3 hover:bg-slate-50"><input className="mt-1 size-4 accent-indigo-700" type="checkbox" checked={activeProject.refIds.includes(ref.id)} onChange={event => updateProjectReferences(activeProject.id, ref.id, event.target.checked)} /><span className="min-w-0"><span className="block font-semibold">{ref.title}</span><span className="mt-0.5 block text-sm text-muted">{[ref.author, ref.year, ref.doi].filter(Boolean).join(' · ') || t('Metadata belum lengkap', 'Incomplete metadata')}</span></span></label>) : <p className="p-4 text-sm text-muted">{t('Koleksi utama belum memiliki referensi.', 'The main library has no references yet.')}</p>}</div><div className="flex flex-wrap gap-2"><Button tone="primary" onClick={() => go('references')}>{t('Buka referensi proyek', 'Open project references')}<Icon name="arrow" size={17} /></Button><Button onClick={() => go('doi')}><Icon name="file" size={17} />{t('Tambah dari PDF / gambar', 'Add from PDF / image')}</Button></div>{documentUploadPanel}</>}
         <p className="text-xs leading-5 text-muted">{t('Sinkron manual memakai Drive Saya/SitasiKu/sitasiku-projects.json dan cadangan referensi. Proyek, tautan, serta metadata referensi digabungkan; konflik meminta konfirmasi. Pada perangkat lain, gunakan tombol ini setelah login ke akun Google yang sama.', 'Manual sync uses My Drive/SitasiKu/sitasiku-projects.json and the reference backup. Projects, links, and reference metadata are merged; conflicts require confirmation. On another device, use this button after signing in to the same Google account.')}</p>
         </section>}
-        <p className="text-sm text-muted">{t('Data proyek disimpan lokal per akun. Gunakan Sinkronkan dengan Drive untuk menggabungkan proyek antarperangkat secara manual.', 'Project data is stored locally per account. Use Sync with Drive to manually merge projects across devices.')}</p>
+        <p className="text-sm text-muted">{t('Proyek tersimpan otomatis di akun Supabase. Google Drive hanya untuk cadangan tambahan yang Anda jalankan sendiri.', 'Projects save automatically to your Supabase account. Google Drive is only an optional manual backup.')}</p>
       </div>}</>,
     dashboard: <>{heading(t('Dasbor', 'Dashboard'), t('Ringkasan ruang kerja referensi akademik Anda.', 'An overview of your academic reference workspace.'), addButton)}
       <section className="relative isolate overflow-hidden rounded-[20px] border border-[#e2dcff] bg-[#f0edff] px-6 py-7 sm:px-8 sm:py-8 lg:flex lg:min-h-[224px] lg:items-center">
@@ -817,8 +885,10 @@ export default function App() {
     </div></>,
     bibliography: <>{heading(t('Daftar Pustaka', 'Bibliography'), t('Susun dan ekspor daftar pustaka dari koleksi referensi.', 'Build and export a bibliography from your reference collection.'))}<div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]"><section className={`${card} grid gap-4 p-5`}>{account && projectFilter('b-project')}<div><label htmlFor="b-style" className={fieldLabel}>{t('Gaya sitasi', 'Citation style')}</label>{styleSelect('b-style')}</div><div><label htmlFor="b-profile" className={fieldLabel}>{t('Profil daftar pustaka', 'Bibliography profile')}</label>{profileSelect('b-profile')}</div></section><section className={`${card} min-w-0 overflow-hidden`}><div className="flex flex-wrap items-center justify-between gap-2 border-b border-line p-4"><h2 className="font-bold">{t('Pratinjau', 'Preview')}</h2><div className="flex flex-wrap gap-2"><Button disabled={!projectRefs.length} onClick={copyBibliography}><Icon name="copy" size={17} />{t('Salin', 'Copy')}</Button><Button disabled={!projectRefs.length} onClick={downloadDocx}><Icon name="file" size={17} />Word</Button><Button tone="primary" disabled={!projectRefs.length} onClick={download}><Icon name="download" size={17} />PDF</Button></div></div>{projectRefs.length ? <div className="p-5 sm:p-7"><h3 className="mb-4 text-center font-bold">{activeProject?.name ?? t('Daftar Pustaka', 'References')}</h3><div className="space-y-3">{ordered.map(item => <p key={item.id} className={`pl-5 -indent-5 text-sm wrap-anywhere ${currentProfile === 'campus' ? 'leading-8' : 'leading-6'}`}><CitationText item={item} style={currentStyle} index={item.number ?? 1} /></p>)}</div></div> : empty()}</section></div></>,
     citation: <>{heading(t('Kutipan Dalam Teks', 'In-text Citation'), t('Pilih beberapa sumber dan tambahkan nomor halaman.', 'Select multiple sources and add page numbers.'))}{account && <div className="mb-4 max-w-3xl">{projectFilter('citation-project')}</div>}{projectRefs.length ? <div className={`${card} grid max-w-3xl gap-4 p-5 sm:p-6`}><label><span className={fieldLabel}>{t('Cari penulis, tahun, atau judul', 'Search author, year, or title')}</span><input className={input} value={citationSearch} onChange={event => setCitationSearch(event.target.value)} placeholder={t('mis. Sari atau 2024', 'e.g. Sari or 2024')} /></label><div className="max-h-64 divide-y divide-line overflow-auto rounded-lg border border-line">{projectRefs.filter(item => `${item.author} ${item.year} ${item.title}`.toLowerCase().includes(citationSearch.toLowerCase())).map(item => <label key={item.id} className="flex min-h-12 cursor-pointer items-center gap-3 px-3 hover:bg-slate-50"><input type="checkbox" className="size-4 accent-indigo-700" checked={selectedCitations.includes(item.id)} onChange={event => setSelectedCitations(ids => event.target.checked ? [...new Set([...ids, item.id])] : ids.filter(id => id !== item.id))} /><span className="text-sm"><span className="font-semibold">{item.author || item.title}</span><span className="text-muted"> · {item.year} · {item.title}</span></span></label>)}</div><div className="grid gap-4 sm:grid-cols-2"><label><span className={fieldLabel}>{t('Halaman (opsional)', 'Page number (optional)')}</span><input className={input} value={citationPage} onChange={event => setCitationPage(event.target.value)} placeholder="15–18" /></label><div><label htmlFor="mode" className={fieldLabel}>{t('Format kutipan', 'Citation format')}</label><select id="mode" className={input} value={citationMode} onChange={event => setCitationMode(event.target.value as typeof citationMode)}><option value="parenthetical">{t('Dalam kurung', 'Parenthetical')}</option><option value="narrative">{t('Naratif', 'Narrative')}</option></select></div></div><div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-indigo-50 p-4"><p className="min-w-0 font-semibold break-words text-indigo-950">{cite || t('Pilih setidaknya satu referensi.', 'Choose at least one reference.')}</p><Button disabled={!cite} onClick={() => copy(cite)}><Icon name="copy" size={17} />{t('Salin Kutipan', 'Copy Citation')}</Button></div></div> : <div className={card}>{empty()}</div>}</>,
-    settings: <>{heading(t('Pengaturan', 'Settings'), account ? t('Atur bahasa dan penyimpanan. Gaya sitasi dapat diatur per proyek.', 'Manage language and storage. Citation style can be set per project.') : t('Atur bahasa dan penyimpanan. Masuk dengan Google untuk membuat proyek dan mengatur gaya sitasi per proyek.', 'Manage language and storage. Sign in with Google to create projects and set citation styles per project.'))}<div className="grid max-w-3xl gap-4"><section className={`${card} grid gap-4 p-5 sm:p-6`}><h2 className="text-lg font-bold">{t('Preferensi', 'Preferences')}</h2><div><label htmlFor="language" className={fieldLabel}>{t('Bahasa', 'Language')}</label><select id="language" className={input} value={lang} onChange={event => setLang(event.target.value as typeof lang)}><option value="id">Bahasa Indonesia</option><option value="en">English</option></select></div></section><section className={`${card} p-5 sm:p-6`}><h2 className="flex items-center gap-2 text-lg font-bold"><Icon name="shield" />{t('Tentang & Privasi', 'About & Privacy')}</h2><p className="mt-2 text-sm leading-6 text-muted">{t('Referensi dan preferensi disimpan di browser; PDF dan gambar untuk deteksi DOI diproses di browser dan tidak diunggah. DOI yang ditemukan dikirim ke Crossref untuk metadata. Kandidat hanya menjadi referensi setelah Anda memilih dan menyimpan. Cadangan manual dapat digabung dan disimpan di Drive Saya/SitasiKu setelah memberi izin terpisah. File cadangan terlihat oleh pemilik akun Drive. Tidak ada sinkronisasi otomatis. Hapus data browser dapat menghilangkan perubahan yang belum dicadangkan.', 'References and preferences are stored in your browser; PDFs and images for DOI detection are processed in-browser and are not uploaded. Detected DOIs are sent to Crossref for metadata. Candidates become references only after you choose and save them. Manual backups can be merged and saved in My Drive/SitasiKu after granting separate permission. The backup file is visible to the Drive account owner. There is no automatic sync. Clearing browser data can lose changes not backed up.')}</p></section></div></>,
+    settings: <>{heading(t('Pengaturan', 'Settings'), t('Atur bahasa dan data akun Anda.', 'Manage language and your account data.'))}<div className="grid max-w-3xl gap-4"><section className={`${card} grid gap-4 p-5 sm:p-6`}><h2 className="text-lg font-bold">{t('Preferensi', 'Preferences')}</h2><label><span className={fieldLabel}>{t('Bahasa', 'Language')}</span><select className={input} value={lang} disabled={workspaceBusy} onChange={event => void updatePreference({ lang: event.target.value as 'id' | 'en' })}><option value="id">Bahasa Indonesia</option><option value="en">English</option></select></label></section><section className={`${card} p-5 sm:p-6`}><h2 className="flex items-center gap-2 text-lg font-bold"><Icon name="shield" />{t('Tentang & Privasi', 'About & Privacy')}</h2><p className="mt-2 text-sm leading-6 text-muted">{t('Referensi, proyek, dan preferensi tersimpan di Supabase per akun Google. PDF/gambar diproses di browser; hanya DOI kandidat dikirim ke Crossref. Cadangan Google Drive tetap opsional dan manual. Data lama dari browser hanya dipindahkan setelah Anda mengonfirmasi dan verifikasi berhasil.', 'References, projects, and preferences are stored in Supabase per Google account. PDFs/images are processed in the browser; only candidate DOIs are sent to Crossref. Google Drive backups remain optional and manual. Old browser data is migrated only after your confirmation and successful verification.')}</p></section></div></>,
   }
+  if (!authReady || (user && !workspaceReady)) return <div className="grid min-h-screen place-items-center bg-canvas p-5"><div className={`${card} grid max-w-md gap-4 p-6 text-center`}><h1 className="text-2xl font-bold">SitasiKu</h1><p role={workspaceLoadError ? 'alert' : 'status'} className="text-sm text-muted">{workspaceLoadError ? t('Data akun belum bisa dimuat. Periksa koneksi atau konfigurasi database, lalu coba lagi. Data lama tidak dihapus.', 'Account data could not be loaded. Check your connection or database setup, then retry. Older data was not deleted.') : t('Memuat akun dan data Supabase…', 'Loading your account and Supabase data…')}</p>{workspaceLoadError && <Button onClick={() => window.location.reload()}>{t('Coba lagi', 'Retry')}</Button>}</div></div>
+  if (!user) return <div className="grid min-h-screen place-items-center bg-canvas p-5"><div className={`${card} grid max-w-md gap-4 p-6 text-center`}><h1 className="text-2xl font-bold">SitasiKu</h1><p className="text-sm text-muted">{t('Masuk dengan Google untuk mengakses referensi dan proyek yang tersimpan di akun Anda.', 'Sign in with Google to access references and projects stored in your account.')}</p><Button tone="primary" disabled={authBusy} onClick={() => void loginWithGoogle()}><GoogleMark />{t('Masuk dengan Google', 'Sign in with Google')}</Button>{toast && <p role="alert" className="text-sm text-red-700">{toast}</p>}</div></div>
   return <>
     <div className="min-h-screen bg-canvas font-sans text-ink print:hidden">
       <input ref={documentInput} className="sr-only" type="file" accept="application/pdf,image/*,.pdf" onChange={event => { void importDocument(event.target.files?.[0]); event.currentTarget.value = '' }} />
@@ -830,25 +900,25 @@ export default function App() {
       : <div className="relative min-h-screen lg:grid lg:grid-cols-[248px_minmax(0,1fr)]">
         <aside id="navigation" className={`${mobile ? 'block max-lg:absolute max-lg:inset-x-0 max-lg:top-16 max-lg:z-20 max-lg:border-b max-lg:shadow-xl' : 'hidden'} border-r border-line bg-white lg:sticky lg:top-0 lg:flex lg:h-dvh lg:flex-col`}><div className="hidden h-[72px] shrink-0 items-center border-b border-line px-6 lg:flex">{brand('home')}</div>
           <nav aria-label={t('Navigasi utama', 'Main navigation')} className="min-h-0 flex-1 overflow-y-auto px-4 py-5"><div className="grid gap-1"><p className="mb-1 px-3 text-xs font-bold tracking-[0.12em] text-muted">{t('RUANG KERJA', 'WORKSPACE')}</p>{navigation.map(item => { const active = page === item.key; return <div key={item.key}>{item.key === 'bibliography' && <p className="mt-4 mb-2 px-3 text-xs font-bold tracking-[0.12em] text-muted">{t('ALAT SITASI', 'CITATION TOOLS')}</p>}{item.key === 'settings' && <div className="my-4 border-t border-line" />}<a href={`#${item.key}`} onClick={event => { event.preventDefault(); go(item.key) }} aria-current={active ? 'page' : undefined} className={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-sm ${active ? 'bg-[#eeedff] font-bold text-indigo-800' : 'font-medium text-muted hover:bg-slate-50 hover:text-ink'}`}><Icon name={item.icon} size={18} />{t(...item.label)}</a>{item.key === 'references' && <button onClick={() => setShowAddMenu(value => !value)} aria-expanded={showAddMenu} className="mt-1 flex min-h-11 w-full cursor-pointer items-center gap-3 rounded-lg px-3 text-sm font-medium text-muted hover:bg-slate-50"><Icon name="plus" size={18} />{t('Tambah', 'Add')}</button>}{item.key === 'references' && showAddMenu && <div className="mb-2 ml-8 grid"><button className="min-h-10 text-left text-sm text-muted hover:text-brand" onClick={() => go('doi')}>{t('Impor dari DOI', 'Import by DOI')}</button><button className="min-h-10 text-left text-sm text-muted hover:text-brand" onClick={() => documentInput.current?.click()}>{t('Unggah PDF / gambar', 'Upload PDF / image')}</button><button className="min-h-10 text-left text-sm text-muted hover:text-brand" onClick={() => edit()}>{t('Isi manual', 'Enter manually')}</button></div>}</div> })}</div></nav>
-          <div className="shrink-0 px-4 pb-3"><div className="rounded-xl border border-line bg-[#f8f9fd] p-3"><div className="flex items-center gap-2 text-sm font-bold"><Icon name="shield" size={17} />{t('Penyimpanan lokal', 'Local storage')}</div><p className="mt-1.5 text-sm leading-5 text-muted">{t('Data tersimpan di browser; cadangan Drive tersedia di Pengaturan.', 'Data is stored in this browser; Drive backup is available in Settings.')}</p></div><a href="#home" onClick={event => { event.preventDefault(); go('home') }} className="mt-2 flex min-h-11 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-muted hover:text-brand"><Icon name="external" size={16} />{t('Tentang SitasiKu', 'About SitasiKu')}</a></div>
+          <div className="shrink-0 px-4 pb-2"><a href="#home" onClick={event => { event.preventDefault(); go('home') }} className="flex min-h-10 items-center gap-2 rounded-lg px-2 text-sm font-semibold text-muted hover:text-brand"><Icon name="external" size={16} />{t('Tentang SitasiKu', 'About SitasiKu')}</a></div>
         </aside>
         <div className="min-w-0"><header className={`flex min-h-[64px] items-center justify-between gap-2 border-b border-line bg-white px-4 sm:px-7 lg:h-[72px] lg:px-8 ${page === 'form' ? 'lg:hidden' : ''}`}><div className="flex min-w-0 items-center gap-2 lg:hidden"><button aria-label={t('Menu navigasi', 'Navigation menu')} aria-expanded={mobile} aria-controls="navigation" onClick={() => setMobile(!mobile)} className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg text-muted hover:bg-indigo-50"><Icon name={mobile ? 'close' : 'menu'} /></button>{brand('home')}</div><div className="hidden items-center gap-2 text-sm lg:flex"><span className="text-muted">{t('Ruang Kerja', 'Workspace')}</span><Icon name="right" size={14} /><span className="font-semibold">{pageTitle}</span></div><button disabled={!authReady || authBusy} aria-label={account ? t('Buka menu akun Google', 'Open Google account menu') : t('Masuk dengan Google', 'Sign in with Google')} onClick={() => account ? setDemoDialog('account') : void loginWithGoogle()} className="inline-flex min-h-11 shrink-0 cursor-pointer items-center gap-2 rounded-lg border border-line px-3 text-sm font-semibold hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60">{account ? <span className="grid size-6 place-items-center rounded-full bg-indigo-100 text-xs text-indigo-900">{(user?.user_metadata.full_name || user?.user_metadata.name || user?.email || 'G').slice(0, 1).toUpperCase()}</span> : <GoogleMark />}<span className={`hidden md:inline ${account ? 'max-w-52 truncate' : 'whitespace-nowrap'}`}>{account ? (user?.user_metadata.full_name || user?.user_metadata.name || user?.email) : authBusy ? t('Menghubungkan…', 'Connecting…') : t('Masuk dengan Google', 'Sign in with Google')}</span>{!account && <span className="hidden text-sm sm:inline md:hidden">{t('Masuk Google', 'Sign in')}</span>}<Icon name="down" size={14} /></button></header>
           {page === 'form' && <div className="border-b border-line bg-white"><div className="mx-auto flex w-full max-w-[1200px] flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6"><div><h1 className="text-2xl font-bold tracking-tight">{pageTitle}</h1><p className="mt-0.5 text-sm leading-5 text-muted">{t('Isi metadata sumber dan lihat pratinjau sitasi secara langsung.', 'Enter source details and preview citations as you type.')}</p></div><Button onClick={openFormLookup}><span className="text-brand"><Icon name="search" size={17} /></span>{t('Isi Otomatis via DOI', 'Autofill by DOI')}</Button></div></div>}
-          <main className={`mx-auto w-full max-w-[1200px] px-4 py-6 ${page === 'form' ? 'sm:px-6' : 'sm:px-7 lg:px-8 lg:py-7'}`}>{storageError && <p role="alert" className="mb-4 rounded-lg bg-amber-100 p-3 text-sm text-amber-950">{t('Penyimpanan browser tidak tersedia. Referensi tidak berubah jika gagal disimpan.', 'Browser storage is unavailable. References are unchanged if saving fails.')}</p>}{sections[page]}
-            {page === 'settings' && <div className="mt-4 grid max-w-3xl gap-4">{drivePanel()}<section className={`${card} p-5 sm:p-6`}><h2 className="text-lg font-bold">{t('Data Lokal', 'Local Data')}</h2><p className="mt-2 text-sm text-muted">{t('Ekspor salinan referensi atau hapus koleksi di browser ini.', 'Export a copy of your references or remove the collection from this browser.')}</p><div className="mt-4 flex flex-wrap gap-2"><Button onClick={exportData}><Icon name="download" size={17} />{t('Ekspor JSON', 'Export JSON')}</Button><Button tone="danger" disabled={!refs.length} onClick={() => setDemoDialog('clear')}>{t('Hapus Semua Referensi', 'Delete All References')}</Button></div></section></div>}
+          <main className={`mx-auto w-full max-w-[1200px] px-4 py-6 ${page === 'form' ? 'sm:px-6' : 'sm:px-7 lg:px-8 lg:py-7'}`}>{storageError && <p role="alert" className="mb-4 rounded-lg bg-amber-100 p-3 text-sm text-amber-950">{t('Gagal menyimpan data akun. Periksa koneksi dan coba lagi.', 'Account data could not be saved. Check your connection and retry.')}</p>}{legacyAvailable && <section className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4"><p className="max-w-2xl text-sm text-amber-950">{t('Data lama masih tersimpan di browser ini. Impor secara sadar ke akun Google yang sedang masuk; salinan lama baru dihapus setelah verifikasi.', 'Older data remains in this browser. Import it explicitly into the current Google account; the old copy is removed only after verification.')}</p><Button disabled={workspaceBusy} onClick={() => void importLegacy()}>{t('Impor data lama', 'Import older data')}</Button></section>}{sections[page]}
+             {page === 'settings' && <div className="mt-4 grid max-w-3xl gap-4">{drivePanel()}<section className={`${card} p-5 sm:p-6`}><h2 className="text-lg font-bold">{t('Data Akun', 'Account Data')}</h2><p className="mt-2 text-sm text-muted">{t('Ekspor salinan atau hapus referensi akun Anda dari Supabase.', 'Export a copy or delete your account references from Supabase.')}</p><div className="mt-4 flex flex-wrap gap-2"><Button onClick={exportData}><Icon name="download" size={17} />{t('Ekspor JSON', 'Export JSON')}</Button><Button tone="danger" disabled={!refs.length || workspaceBusy} onClick={() => setDemoDialog('clear')}>{t('Hapus Semua Referensi', 'Delete All References')}</Button></div></section></div>}
           </main>
         </div>
       </div>}
-      {demoDialog && <Modal title={demoDialog === 'clear' ? t('Hapus semua referensi lokal?', 'Delete all local references?') : t('Akun Google', 'Google Account')} close={closeDemo} closeLabel={closeLabel}>
-        {demoDialog === 'clear' ? <><p className="text-sm leading-6 text-muted">{t('Koleksi dalam browser ini akan dihapus. Ekspor salinan jika Anda ingin menyimpannya.', 'Your collection in this browser will be removed. Export a copy if you want to keep it.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button onClick={closeDemo}>{t('Batal', 'Cancel')}</Button><Button tone="danger" onClick={() => { if (!persistRefs([])) return; setSelected(''); closeDemo(); setToast(t('Koleksi lokal dihapus.', 'Local collection removed.')) }}>{t('Hapus Koleksi', 'Delete Collection')}</Button></div></> :
-          <><div className="flex items-center gap-3"><span className="grid size-11 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-900">{(user?.user_metadata.full_name || user?.user_metadata.name || user?.email || 'G').slice(0, 1).toUpperCase()}</span><div><p className="text-sm font-semibold">{user?.user_metadata.full_name || user?.user_metadata.name || t('Akun Google', 'Google Account')}</p><p className="mt-0.5 text-sm text-muted">{user?.email}</p></div></div><p className="mt-4 text-sm leading-6 text-muted">{t('Login Google memverifikasi identitas Anda. Referensi tetap disimpan secara lokal di browser ini.', 'Google sign-in verifies your identity. References remain stored locally in this browser.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button disabled={authBusy} onClick={() => { closeDemo(); go('settings') }}>{t('Pengaturan', 'Settings')}</Button><Button disabled={authBusy} onClick={() => void logout()}>{authBusy ? t('Keluar…', 'Signing out…') : t('Keluar', 'Sign Out')}</Button></div></>}
+      {demoDialog && <Modal title={demoDialog === 'clear' ? t('Hapus semua referensi akun?', 'Delete all account references?') : t('Akun Google', 'Google Account')} close={closeDemo} closeLabel={closeLabel}>
+        {demoDialog === 'clear' ? <><p className="text-sm leading-6 text-muted">{t('Referensi di Supabase akan dihapus dari akun ini. Ekspor salinan terlebih dahulu jika perlu.', 'Account references in Supabase will be deleted. Export a copy first if needed.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button onClick={closeDemo}>{t('Batal', 'Cancel')}</Button><Button tone="danger" disabled={workspaceBusy} onClick={() => { void (async () => { if (!await persistWorkspace({ ...(cloud.current?.data ?? emptyWorkspace()), refs: [], projects: projects.map(project => ({ ...project, refIds: [] })) })) return; setSelected(''); closeDemo(); setToast(t('Referensi akun dihapus.', 'Account references deleted.')) })() }}>{t('Hapus Koleksi', 'Delete Collection')}</Button></div></> :
+          <><div className="flex items-center gap-3"><span className="grid size-11 place-items-center rounded-full bg-indigo-100 text-sm font-bold text-indigo-900">{(user?.user_metadata.full_name || user?.user_metadata.name || user?.email || 'G').slice(0, 1).toUpperCase()}</span><div><p className="text-sm font-semibold">{user?.user_metadata.full_name || user?.user_metadata.name || t('Akun Google', 'Google Account')}</p><p className="mt-0.5 text-sm text-muted">{user?.email}</p></div></div><p className="mt-4 text-sm leading-6 text-muted">{t('Login Google memverifikasi identitas Anda. Referensi dan proyek tersimpan di Supabase untuk akun ini.', 'Google sign-in verifies your identity. References and projects are stored in Supabase for this account.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button disabled={authBusy} onClick={() => { closeDemo(); go('settings') }}>{t('Pengaturan', 'Settings')}</Button><Button disabled={authBusy} onClick={() => void logout()}>{authBusy ? t('Keluar…', 'Signing out…') : t('Keluar', 'Sign Out')}</Button></div></>}
       </Modal>}
       {pendingKind && <Modal title={t('Ganti jenis sumber?', 'Change source type?')} close={() => setPendingKind(null)} closeLabel={closeLabel}><p className="text-sm leading-6 text-muted">{t('Detail publikasi khusus jenis sumber saat ini akan dihapus. Judul, penulis, tahun, URL, dan DOI tetap tersimpan di formulir.', 'Publication fields specific to the current source type will be cleared. Title, author, year, URL, and DOI will stay in the form.')}</p><div className="mt-5 flex flex-wrap gap-2"><Button onClick={() => setPendingKind(null)}>{t('Batal', 'Cancel')}</Button><Button tone="primary" onClick={() => { setDraft({ ...draft, ...Object.fromEntries(publicationFields[draft.kind].map(field => [field, ''])), kind: pendingKind }); setPendingKind(null) }}>{t('Ganti Jenis', 'Change Type')}</Button></div></Modal>}
       {dialog && <Modal title={dialog.kind === 'delete' ? t('Hapus referensi?', 'Delete reference?') : dialog.kind === 'import' ? t('Gunakan metadata Crossref?', 'Use Crossref metadata?') : t('Detail Referensi', 'Reference Details')} close={() => setDialog(null)} closeLabel={closeLabel}>
         {dialog.kind === 'actions' ? <><div className="mb-2">{badges(dialog.item.kind)}</div><p className="text-lg font-bold wrap-anywhere">{dialog.item.title}</p><p className="mt-2 text-sm leading-6 text-muted">{[dialog.item.author, dialog.item.year].filter(Boolean).join(' · ')}</p><p className="mt-3 rounded-lg bg-canvas p-3 text-sm leading-6 wrap-anywhere"><CitationText item={dialog.item} style={currentStyle} index={dialog.item.number ?? 1} /></p><div className="mt-5 grid gap-2 sm:grid-cols-2"><Button onClick={() => { const value = currentStyle === 'IEEE' ? `[${dialog.item.number}]` : apaInText(dialog.item, false, t(' dan ', ' and ')); void copy(value); setDialog(null) }}>{t('Salin kutipan', 'Copy citation')}</Button><Button onClick={() => edit(dialog.item)}>{t('Edit', 'Edit')}</Button>{account && <Button onClick={() => { const target = activeProjectId || projects[0]?.id; if (target) { updateProjectReferences(target, dialog.item.id, true); setActiveProjectId(target); setToast(t('Referensi ditambahkan ke proyek.', 'Reference added to project.')) } else setToast(t('Buat proyek terlebih dahulu.', 'Create a project first.')); setDialog(null) }}>{t('Tambah ke proyek', 'Add to project')}</Button>}<Button tone="danger" onClick={() => setDialog({ kind: 'delete', item: dialog.item })}>{t('Hapus', 'Delete')}</Button></div></>
-        : <><p className="text-sm leading-6 wrap-anywhere text-muted">{dialog.kind === 'delete' ? t(`“${dialog.item.title}” akan dihapus dari koleksi. Tindakan ini tidak dapat dibatalkan.`, `“${dialog.item.title}” will be removed from the collection. This cannot be undone.`) : doiFromForm && (dirty || draft.id) ? t('Metadata baru akan mengganti isian formulir. Periksa kembali sebelum menyimpan referensi.', 'The new metadata will replace the form values. Review it before saving the reference.') : t('Metadata akan diisikan ke formulir. Periksa kembali sebelum menyimpan referensi.', 'The metadata will fill in the form. Review it before saving the reference.')}</p><div className="mt-5 flex flex-wrap justify-end gap-2"><Button onClick={() => setDialog(null)}>{t('Batal', 'Cancel')}</Button><Button tone={dialog.kind === 'delete' ? 'danger' : 'primary'} onClick={() => { if (dialog.kind === 'delete') { if (!persistRefs(refs.filter(item => item.id !== dialog.item.id))) return; setDialog(null); setToast(t('Referensi dihapus.', 'Reference deleted.')) } else edit({ ...dialog.item, id: doiFromForm ? draft.id : '', number: doiFromForm ? draft.number : undefined }, true) }}>{dialog.kind === 'delete' ? t('Hapus Referensi', 'Delete Reference') : t('Isi Formulir', 'Fill Form')}</Button></div></>}
+        : <><p className="text-sm leading-6 wrap-anywhere text-muted">{dialog.kind === 'delete' ? t(`“${dialog.item.title}” akan dihapus dari koleksi. Tindakan ini tidak dapat dibatalkan.`, `“${dialog.item.title}” will be removed from the collection. This cannot be undone.`) : doiFromForm && (dirty || draft.id) ? t('Metadata baru akan mengganti isian formulir. Periksa kembali sebelum menyimpan referensi.', 'The new metadata will replace the form values. Review it before saving the reference.') : t('Metadata akan diisikan ke formulir. Periksa kembali sebelum menyimpan referensi.', 'The metadata will fill in the form. Review it before saving the reference.')}</p><div className="mt-5 flex flex-wrap justify-end gap-2"><Button onClick={() => setDialog(null)}>{t('Batal', 'Cancel')}</Button><Button tone={dialog.kind === 'delete' ? 'danger' : 'primary'} disabled={workspaceBusy} onClick={() => { if (dialog.kind === 'delete') { void (async () => { if (!await persistWorkspace({ ...(cloud.current?.data ?? emptyWorkspace()), refs: refs.filter(item => item.id !== dialog.item.id), projects: projects.map(project => setProjectReference(project, dialog.item.id, false)) })) return; setDialog(null); setToast(t('Referensi dihapus.', 'Reference deleted.')) })() } else edit({ ...dialog.item, id: doiFromForm ? draft.id : '', number: doiFromForm ? draft.number : undefined }, true) }}>{dialog.kind === 'delete' ? t('Hapus Referensi', 'Delete Reference') : t('Isi Formulir', 'Fill Form')}</Button></div></>}
       </Modal>}
-      {toast && <div role="status" className="fixed right-4 bottom-4 z-30 flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-xl border border-line bg-white py-1 pr-1 pl-4 text-sm font-semibold shadow-lg"><Icon name="info" size={18} /><span>{toast}</span><IconButton icon="close" label={closeLabel} onClick={() => setToast('')} /></div>}
+      {toast && <div role="status" className="fixed right-4 bottom-4 z-30 flex max-w-[calc(100%-2rem)] items-center gap-3 rounded-xl border border-line bg-white py-1 pr-1 pl-4 text-sm font-semibold shadow-lg"><Icon name="info" size={18} /><span>{toast}</span>{toastLogin && <button type="button" className="min-h-10 rounded-lg bg-brand px-3 text-white" onClick={() => void loginWithGoogle()}>{t('Masuk', 'Sign in')}</button>}<IconButton icon="close" label={closeLabel} onClick={() => { setToast(''); setToastLogin(false) }} /></div>}
     </div>
     {printReady && <div className="hidden bg-white p-8 text-black print:block"><h1 className="mb-6 text-center text-xl font-bold">{activeProject?.name ?? t('Daftar Pustaka', 'References')}</h1>{ordered.map(item => <p key={item.id} className={`mb-3 break-inside-avoid pl-6 -indent-6 text-sm wrap-anywhere ${currentProfile === 'campus' ? 'leading-8' : 'leading-6'}`}><CitationText item={item} style={currentStyle} index={item.number ?? 1} /></p>)}</div>}
   </>
