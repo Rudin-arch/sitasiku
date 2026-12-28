@@ -19,7 +19,11 @@ async function driveRequest(url: string, token: string, init?: RequestInit) {
     ...init,
     headers: { Authorization: `Bearer ${token}`, ...init?.headers },
   })
-  if (response.status === 401 || response.status === 403) throw new Error('DRIVE_AUTH')
+  if (response.status === 401) throw new Error('DRIVE_AUTH')
+  if (response.status === 403) {
+    const details = await response.text()
+    if (/insufficient.*(permission|scope)|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(details)) throw new Error('DRIVE_AUTH')
+  }
   if (!response.ok) throw new Error(`DRIVE_${response.status}`)
   return response
 }

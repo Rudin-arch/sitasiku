@@ -3,6 +3,7 @@ import type { User } from '@supabase/supabase-js'
 import { apaInText, blank, citationParts, getAuthors, kinds, maxNumber, normalizeDoi, plainCitation, restoreRefs, validDoi, validUrl, type Author, type Kind, type Ref, type Style } from './citations'
 import { supabase } from './supabase'
 import { readBackup, saveBackup } from './drive'
+import { mergeReferences, type MergeResult } from './merge'
 
 const paths = {
   logo: 'M12 7v14M3 18V4h4a5 5 0 0 1 5 5 5 5 0 0 1 5-5h4v14h-5a4 4 0 0 0-4 3 4 4 0 0 0-4-3z',
@@ -34,6 +35,8 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
 
 type Page = 'home' | 'dashboard' | 'references' | 'doi' | 'bibliography' | 'citation' | 'settings' | 'form' | 'profiles'
 type Translator = (id: string, en: string) => string
+type DriveAction = 'save' | 'restore'
+const pendingDriveKey = 'sitasiku-pending-drive-action'
 const sources: Record<Kind, { label: [string, string]; icon: IconName; color: string }> = {
   book: { label: ['Buku', 'Book'], icon: 'book', color: 'bg-violet-100 text-violet-800' },
   journal: { label: ['Jurnal', 'Journal'], icon: 'file', color: 'bg-blue-100 text-blue-800' },
@@ -110,9 +113,9 @@ function GoogleMark() {
 function DrivePanel({ t, account, busy, onConnect, onSave, onRestore }: { t: Translator; account: boolean; busy: boolean; onConnect: () => void; onSave: () => void; onRestore: () => void }) {
   return <section className={`${card} grid gap-3 p-4.5`}>
     <div className="flex flex-wrap items-center gap-2.5"><span className="grid size-10 place-items-center rounded-xl bg-indigo-100 text-brand"><Icon name="cloud" /></span><h2 className="text-lg font-bold">Google Drive</h2></div>
-    <p className="text-sm leading-6 text-muted">{t('Simpan atau pulihkan referensi dan preferensi secara manual di ruang data pribadi aplikasi pada Google Drive. Login saja tidak memberikan izin Drive; beri izin saat diminta. Data lokal tidak dihapus otomatis.', 'Manually save or restore references and preferences in this app’s private Google Drive data folder. Sign-in alone does not grant Drive access; approve it when asked. Local data is never deleted automatically.')}</p>
+    <p className="text-sm leading-6 text-muted">{t('Cadangan manual di ruang data pribadi aplikasi pada Google Drive. Saat menyimpan atau memulihkan, referensi dari kedua perangkat digabungkan: perubahan berbeda pada referensi yang sama disimpan sebagai salinan terpisah. Preferensi lokal tetap berlaku; penghapusan tidak disinkronkan.', 'Manual backup in this app’s private Google Drive data folder. Saving or restoring merges references from both devices: different edits to the same reference are kept as separate copies. Local preferences stay in effect; deletions are not synced.')}</p>
     <a href="/privasi.html" className="w-fit text-sm font-semibold text-brand underline">{t('Kebijakan privasi', 'Privacy policy')}</a>
-    <div className="flex flex-wrap gap-2">{account ? <><Button disabled={busy} onClick={onSave}><Icon name="cloud" size={17} />{t('Simpan ke Drive', 'Save to Drive')}</Button><Button disabled={busy} onClick={onRestore}>{t('Pulihkan dari Drive', 'Restore from Drive')}</Button></> : <Button disabled={busy} onClick={onConnect}>{t('Masuk untuk memakai Drive', 'Sign in to use Drive')}</Button>}</div>
+    <div className="flex flex-wrap gap-2">{account ? <><Button disabled={busy} onClick={onSave}><Icon name="cloud" size={17} />{t('Gabungkan & simpan ke Drive', 'Merge & save to Drive')}</Button><Button disabled={busy} onClick={onRestore}>{t('Gabungkan dari Drive', 'Merge from Drive')}</Button></> : <Button disabled={busy} onClick={onConnect}>{t('Masuk untuk memakai Drive', 'Sign in to use Drive')}</Button>}</div>
   </section>
 }
 
@@ -373,10 +376,14 @@ export default function App() {
       setAuthBusy(false)
     }
   }
-  const connectDrive = async () => {
+  const connectDrive = async (action?: DriveAction) => {
     if (!supabase) return
     setDriveBusy(true)
     try {
+      if (action && user) {
+        try { sessionStorage.setItem(pendingDriveKey, JSON.stringify({ action, userId: user.id, at: Date.now() })) }
+        catch { /* The user can retry the action after OAuth if session storage is unavailable. */ }
+      }
       const { error } = await supabase.auth.signInWithOAuth({
         provider: 'google',
         options: {
@@ -386,6 +393,7 @@ export default function App() {
       })
       if (error) throw error
     } catch {
+      try { sessionStorage.removeItem(pendingDriveKey) } catch { /* Session storage unavailable. */ }
       setDriveBusy(false)
       setToast(t('Izin Drive gagal diminta. Coba lagi.', 'Could not request Drive permission. Try again.'))
     }
@@ -396,37 +404,69 @@ export default function App() {
     const { data } = await supabase.auth.getSession()
     return data.session?.provider_token ?? null
   }
-  const driveError = (error: unknown) => {
-    setToast(error instanceof Error && error.message === 'DRIVE_AUTH'
-      ? t('Izin Drive belum diberikan atau sudah habis. Meminta izin Google Drive…', 'Drive permission is missing or expired. Requesting Google Drive permission…')
-      : t('Operasi Drive gagal. Periksa koneksi dan coba lagi.', 'Drive operation failed. Check your connection and try again.'))
-    if (error instanceof Error && error.message === 'DRIVE_AUTH') void connectDrive()
+  const driveError = (error: unknown, action: DriveAction, mayRenew: boolean) => {
+    if (error instanceof Error && error.message === 'DRIVE_AUTH') {
+      driveAccess.current = null
+      if (mayRenew) {
+        setToast(t('Izin Drive kedaluwarsa. Memperbarui akses lalu melanjutkan…', 'Drive access expired. Renewing access and resuming…'))
+        void connectDrive(action)
+        return
+      }
+      setToast(t('Izin Drive masih gagal setelah diperbarui. Coba lagi nanti.', 'Drive access failed after renewal. Please try again later.'))
+      return
+    }
+    setToast(t('Operasi Drive gagal. Periksa koneksi dan cadangan terakhir sebelum mencoba lagi.', 'Drive operation failed. Check your connection and latest backup before retrying.'))
   }
-  const saveDrive = async () => {
+  const applyMergedRefs = (result: MergeResult) => {
+    localStorage.setItem('sitasiku-refs', JSON.stringify(result.refs))
+    localStorage.setItem('sitasiku-last-ieee', JSON.stringify(Math.max(load('last-ieee', 0), maxNumber(result.refs))))
+    setRefs(result.refs)
+    setSelected('')
+  }
+  const mergeConfirmation = (result: MergeResult, saving: boolean) => window.confirm(t(
+    `${saving ? 'Simpan ke Drive' : 'Gabungkan dari Drive'}: ${result.added} referensi baru, ${result.conflicts} versi berbeda akan disimpan sebagai salinan. Referensi lokal tidak dihapus; preferensi lokal tetap berlaku. Lanjutkan?`,
+    `${saving ? 'Save to Drive' : 'Merge from Drive'}: ${result.added} new references, ${result.conflicts} different versions will be kept as copies. Local references will not be deleted; local preferences remain in effect. Continue?`,
+  ))
+  const saveDrive = async (mayRenew = true) => {
     setDriveBusy(true)
     try {
       const token = await driveToken()
-      if (!token) { await connectDrive(); return }
-      await saveBackup(token, { version: 1, refs, style, lang, profile, savedAt: new Date().toISOString() })
-      setToast(t('Salinan terbaru tersimpan di Google Drive.', 'Latest backup saved to Google Drive.'))
-    } catch (error) { driveError(error) } finally { setDriveBusy(false) }
+      if (!token) { if (mayRenew) await connectDrive('save'); else driveError(new Error('DRIVE_AUTH'), 'save', false); return }
+      const backup = await readBackup(token)
+      const result = mergeReferences(refs, backup?.refs ?? [])
+      if ((result.added || result.conflicts) && !mergeConfirmation(result, true)) return
+      await saveBackup(token, { version: 1, refs: result.refs, style, lang, profile, savedAt: new Date().toISOString() })
+      if (result.added || result.conflicts) {
+        try { applyMergedRefs(result) }
+        catch { setToast(t('Drive tersimpan, tetapi browser gagal menyimpan gabungan. Jangan ulangi sebelum memeriksa data lokal.', 'Drive saved, but this browser could not save the merge. Check local data before retrying.')); return }
+      }
+      setToast(t('Referensi gabungan tersimpan di Drive dan browser ini.', 'Merged references saved to Drive and this browser.'))
+    } catch (error) { driveError(error, 'save', mayRenew) } finally { setDriveBusy(false) }
   }
-  const restoreDrive = async () => {
+  const restoreDrive = async (mayRenew = true) => {
     setDriveBusy(true)
     try {
       const token = await driveToken()
-      if (!token) { await connectDrive(); return }
+      if (!token) { if (mayRenew) await connectDrive('restore'); else driveError(new Error('DRIVE_AUTH'), 'restore', false); return }
       const backup = await readBackup(token)
       if (!backup) { setToast(t('Belum ada salinan SitasiKu di Drive.', 'No SitasiKu backup found in Drive.')); return }
-      if (!window.confirm(t(`Ganti ${refs.length} referensi lokal dengan ${backup.refs.length} referensi dari Drive (${new Date(backup.savedAt).toLocaleString()})? Ekspor JSON dahulu jika perlu.`, `Replace ${refs.length} local references with ${backup.refs.length} from Drive (${new Date(backup.savedAt).toLocaleString()})? Export JSON first if needed.`))) return
-      localStorage.setItem('sitasiku-refs', JSON.stringify(backup.refs))
-      localStorage.setItem('sitasiku-last-ieee', JSON.stringify(maxNumber(backup.refs)))
-      setRefs(backup.refs)
-      setStyle(backup.style); setLang(backup.lang); setProfile(backup.profile)
-      setSelected('')
-      setToast(t('Referensi dari Drive dipulihkan.', 'References restored from Drive.'))
-    } catch (error) { driveError(error) } finally { setDriveBusy(false) }
+      const result = mergeReferences(refs, backup.refs)
+      if (!result.added && !result.conflicts) { setToast(t('Referensi lokal sudah mencakup salinan Drive.', 'Local references already include the Drive backup.')); return }
+      if (!mergeConfirmation(result, false)) return
+      applyMergedRefs(result)
+      setToast(t('Referensi Drive digabungkan tanpa menghapus referensi lokal.', 'Drive references merged without deleting local references.'))
+    } catch (error) { driveError(error, 'restore', mayRenew) } finally { setDriveBusy(false) }
   }
+  useEffect(() => {
+    if (!loaded || !authReady || !user || !driveAccess.current) return
+    let pending: { action: DriveAction; userId: string; at: number } | null = null
+    try { pending = JSON.parse(sessionStorage.getItem(pendingDriveKey) ?? 'null') } catch { /* no pending action */ }
+    if (!pending) return
+    try { sessionStorage.removeItem(pendingDriveKey) } catch { /* no session storage */ }
+    if (pending.userId !== user.id || Date.now() - pending.at > 10 * 60_000) return
+    if (pending.action === 'save') void saveDrive(false)
+    if (pending.action === 'restore') void restoreDrive(false)
+  }, [loaded, authReady, user])
   const drivePanel = () => <DrivePanel t={t} account={account} busy={driveBusy || authBusy} onConnect={() => void loginWithGoogle()} onSave={() => void saveDrive()} onRestore={() => void restoreDrive()} />
   const exportData = () => {
     const url = URL.createObjectURL(new Blob([JSON.stringify({ refs, style, lang, profile }, null, 2)], { type: 'application/json' }))
