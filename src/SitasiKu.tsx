@@ -381,7 +381,6 @@ export default function App() {
         options: {
           redirectTo: `${window.location.origin}${window.location.pathname}`,
           scopes: 'https://www.googleapis.com/auth/drive.appdata',
-          queryParams: { prompt: 'consent' },
         },
       })
       if (error) throw error
