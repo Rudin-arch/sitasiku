@@ -1,0 +1,30 @@
+import type { Ref } from './citations'
+
+export type Project = { id: string; name: string; refIds: string[] }
+
+export const projectStorageKey = (userId: string) => `sitasiku-projects-${userId}`
+
+export function restoreProjects(value: unknown): Project[] {
+  if (!Array.isArray(value)) return []
+  return value.filter((item): item is Project =>
+    Boolean(item && typeof item === 'object' &&
+      typeof item.id === 'string' && item.id &&
+      typeof item.name === 'string' && item.name.trim() &&
+      Array.isArray(item.refIds) && item.refIds.every((id: unknown) => typeof id === 'string')),
+  ).map(item => ({ id: item.id, name: item.name.trim(), refIds: [...new Set(item.refIds)] }))
+}
+
+export function referencesForProject(refs: Ref[], projects: Project[], projectId: string) {
+  if (!projectId) return refs
+  const project = projects.find(item => item.id === projectId)
+  if (!project) return []
+  const ids = new Set(project.refIds)
+  return refs.filter(ref => ids.has(ref.id))
+}
+
+export function setProjectReference(project: Project, refId: string, included: boolean): Project {
+  const refIds = new Set(project.refIds)
+  if (included) refIds.add(refId)
+  else refIds.delete(refId)
+  return { ...project, refIds: [...refIds] }
+}
