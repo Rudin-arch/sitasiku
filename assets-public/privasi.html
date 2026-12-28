@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kebijakan Privasi — SitasiKu</title>
+  <style>
+    body { font: 16px/1.65 system-ui, sans-serif; color: #242039; background: #f8f9fd; margin: 0; }
+    main { max-width: 740px; margin: 2rem auto; padding: 1.5rem; background: white; border-radius: 16px; }
+    h1, h2 { line-height: 1.25; } h2 { margin-top: 2rem; font-size: 1.2rem; }
+    a { color: #5140ba; } footer { margin-top: 2rem; color: #595467; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <a href="/">← Kembali ke SitasiKu</a>
+    <h1>Kebijakan Privasi SitasiKu</h1>
+    <p>Terakhir diperbarui: 28 Desember 2026. Dokumen ini menjelaskan alur data aplikasi SitasiKu yang tersedia di <a href="https://sitasiku.vercel.app/">sitasiku.vercel.app</a>.</p>
+    <h2>Data yang diproses</h2>
+    <p>Login Google memakai Supabase Auth untuk mengenali akun Anda. Informasi akun seperti nama, alamat email, dan identitas akun dapat diproses untuk mempertahankan sesi login. Referensi, pilihan bahasa, profil, dan gaya sitasi disimpan di penyimpanan lokal browser Anda. SitasiKu tidak menyimpan daftar referensi dalam database Supabase.</p>
+    <h2>Google Drive (opsional)</h2>
+    <p>Jika Anda memilih menyimpan atau memulihkan cadangan, aplikasi meminta izin Google Drive yang terbatas pada data aplikasi sendiri (<code>drive.appdata</code>). SitasiKu menyimpan satu file JSON berisi referensi dan preferensi di ruang data aplikasi Drive akun Anda. Aplikasi tidak meminta izin membaca seluruh file Drive Anda. Pencadangan dan pemulihan dilakukan hanya saat Anda menekan tombol terkait; tidak ada sinkronisasi otomatis. Pemulihan meminta konfirmasi sebelum mengganti referensi lokal.</p>
+    <h2>Layanan lain dan keamanan</h2>
+    <p>Ketika Anda mencari DOI, DOI dikirim ke Crossref untuk mengambil metadata. Situs disajikan melalui Vercel; autentikasi melalui Supabase dan Google; cadangan opsional melalui Google Drive. Layanan tersebut dapat memproses data teknis yang diperlukan untuk menjalankan permintaan. Token login dan izin Drive digunakan untuk panggilan yang Anda mulai. Jangan memasukkan informasi rahasia ke dalam referensi jika Anda tidak ingin menyimpannya di browser atau cadangan Drive.</p>
+    <h2>Kontrol dan penghapusan</h2>
+    <p>Anda dapat mengekspor JSON dan menghapus semua referensi lokal dari Pengaturan SitasiKu, serta keluar dari akun. Menghapus penyimpanan situs di browser juga menghapus data lokal dan sesi pada perangkat tersebut. Salinan di ruang data aplikasi Google Drive tidak ikut terhapus oleh tindakan itu; Anda dapat menghapus data aplikasi tersebut melalui pengaturan Google Drive/Akun Google atau meminta bantuan melalui kontak di bawah. Anda dapat mencabut izin aplikasi di pengaturan Akun Google. Untuk pertanyaan atau permintaan terkait data autentikasi, hubungi <a href="mailto:khoerudin@polteksci.ac.id">khoerudin@polteksci.ac.id</a>.</p>
+    <footer>Perubahan pada fitur atau alur data dapat menyebabkan pembaruan kebijakan ini.</footer>
+  </main>
+</body>
+</html>
