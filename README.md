@@ -11,7 +11,7 @@ npm run dev
 
 Jalankan `npm run build` untuk membuat versi produksi di `dist/`, dan `npm run preview` untuk melihat hasil build lokal.
 
-Login Google memakai Supabase Auth. Referensi dan preferensi tetap disimpan di browser pengguna. Di Pengaturan, pengguna dapat memberikan izin `drive.appdata` secara terpisah lalu menyimpan atau memulihkan salinan secara manual dari ruang data aplikasi Google Drive. Tidak ada sinkronisasi otomatis ataupun database referensi. Metadata DOI hanya diminta dari Crossref ketika pengguna memulai pencarian. Periksa kembali metadata dan pedoman kampus sebelum mengumpulkan karya.
+Login Google memakai Supabase Auth. Referensi dan preferensi tetap disimpan di browser pengguna. Di Pengaturan, pengguna dapat memberikan izin `drive.appdata` secara terpisah lalu menggabungkan referensi dan menyimpan atau mengambil salinan secara manual dari ruang data aplikasi Google Drive. Referensi dengan ID sama tetapi isi berbeda dipertahankan sebagai dua salinan; nomor IEEE baru diberi nomor unik. Preferensi lokal dipertahankan dan penghapusan tidak disinkronkan. Akses Drive yang kedaluwarsa meminta ulang OAuth lalu melanjutkan tindakan yang dimulai pengguna (maksimal satu percobaan ulang); token Google tidak disimpan di kode. Tidak ada sinkronisasi otomatis ataupun database referensi. Metadata DOI hanya diminta dari Crossref ketika pengguna memulai pencarian. Periksa kembali metadata dan pedoman kampus sebelum mengumpulkan karya.
 
 ## Pemeriksaan
 
