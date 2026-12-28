@@ -490,8 +490,15 @@ export default function App() {
     try {
       const token = await driveToken()
       if (!token) { if (mayRenew) await connectDrive('projects'); else driveError(new Error('DRIVE_AUTH'), 'projects', false); return }
-      const remote = await readProjectsBackup(token) ?? []
-      const merged = mergeProjects(projects, remote)
+      const [remote, referenceBackup] = await Promise.all([readProjectsBackup(token), readBackup(token)])
+      const referenceMerge = mergeReferences(refs, referenceBackup?.refs ?? [])
+      if ((referenceMerge.added || referenceMerge.conflicts) && !mergeConfirmation(referenceMerge, true)) return
+      await saveBackup(token, { version: 1, refs: referenceMerge.refs, style, lang, profile, savedAt: new Date().toISOString() })
+      if ((referenceMerge.added || referenceMerge.conflicts) && !persistRefs(referenceMerge.refs)) {
+        setToast(t('Referensi sudah tersimpan di Drive, tetapi browser gagal memperbarui koleksi lokal. Periksa sebelum menyinkronkan ulang.', 'References were saved to Drive, but this browser could not update its local library. Check it before syncing again.'))
+        return
+      }
+      const merged = mergeProjects(projects, remote ?? [])
       await saveProjectsBackup(token, merged)
       if (!persistProjects(merged)) {
         setToast(t('Proyek tersimpan di Drive, tetapi browser gagal memperbarui salinan lokal.', 'Projects were saved to Drive, but this browser could not update its local copy.'))
@@ -716,7 +723,7 @@ export default function App() {
         {projects.length === 0 ? <section className={`${card} p-5 text-sm leading-6 text-muted`}>{t('Belum ada proyek. Buat proyek untuk mengelompokkan referensi tanpa menggandakan atau menghapusnya dari koleksi utama.', 'No projects yet. Create one to group references without duplicating or removing them from your main library.')}</section> : <section className={`${card} grid gap-4 p-4`}>
           <div className="flex flex-wrap items-end gap-3"><label className="min-w-48 flex-1"><span className={fieldLabel}>{t('Kelola proyek', 'Manage project')}</span><select className={input} value={activeProjectId} onChange={event => setActiveProjectId(event.target.value)}>{projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label>{activeProject && <Button onClick={() => deleteProject(activeProject)}>{t('Hapus Proyek', 'Delete Project')}</Button>}</div>
           {activeProject && <><p className="text-sm text-muted">{activeProject.refIds.length} {t('referensi dalam proyek. Pilih dari perpustakaan; melepasnya dari proyek tidak menghapus referensi utama.', 'references in this project. Select from the library; removing one from a project does not delete the main reference.')}</p><div className="max-h-[28rem] overflow-y-auto divide-y divide-line rounded-xl border border-line">{refs.length ? refs.map(ref => <label key={ref.id} className="flex cursor-pointer items-start gap-3 p-3 hover:bg-slate-50"><input className="mt-1 size-4 accent-indigo-700" type="checkbox" checked={activeProject.refIds.includes(ref.id)} onChange={event => updateProjectReferences(activeProject.id, ref.id, event.target.checked)} /><span className="min-w-0"><span className="block font-semibold">{ref.title}</span><span className="mt-0.5 block text-sm text-muted">{[ref.author, ref.year, ref.doi].filter(Boolean).join(' · ') || t('Metadata belum lengkap', 'Incomplete metadata')}</span></span></label>) : <p className="p-4 text-sm text-muted">{t('Koleksi utama belum memiliki referensi.', 'The main library has no references yet.')}</p>}</div><div className="flex flex-wrap gap-2"><Button tone="primary" onClick={() => go('references')}>{t('Buka referensi proyek', 'Open project references')}<Icon name="arrow" size={17} /></Button><Button onClick={() => go('doi')}><Icon name="file" size={17} />{t('Tambah dari PDF / gambar', 'Add from PDF / image')}</Button></div>{documentUploadPanel}</>}
-        <p className="text-xs leading-5 text-muted">{t('Sinkron manual dengan Drive Saya/SitasiKu/sitasiku-projects.json. Proyek dan tautan referensinya digabungkan. Pada perangkat lain, gunakan tombol ini setelah login ke akun Google yang sama.', 'Manual sync with My Drive/SitasiKu/sitasiku-projects.json. Projects and their reference links are merged. On another device, use this button after signing in to the same Google account.')}</p>
+        <p className="text-xs leading-5 text-muted">{t('Sinkron manual memakai Drive Saya/SitasiKu/sitasiku-projects.json dan cadangan referensi. Proyek, tautan, serta metadata referensi digabungkan; konflik meminta konfirmasi. Pada perangkat lain, gunakan tombol ini setelah login ke akun Google yang sama.', 'Manual sync uses My Drive/SitasiKu/sitasiku-projects.json and the reference backup. Projects, links, and reference metadata are merged; conflicts require confirmation. On another device, use this button after signing in to the same Google account.')}</p>
         </section>}
         <p className="text-sm text-muted">{t('Data proyek disimpan lokal per akun. Gunakan Sinkronkan dengan Drive untuk menggabungkan proyek antarperangkat secara manual.', 'Project data is stored locally per account. Use Sync with Drive to manually merge projects across devices.')}</p>
       </div>}</>,
