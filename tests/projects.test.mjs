@@ -28,16 +28,16 @@ test('restores only valid projects and de-duplicates reference IDs', () => {
     { id: 'p', name: ' Project ', refIds: ['x', 'x'] },
     { id: '', name: 'Bad', refIds: [] },
     null,
-  ]), [{ id: 'p', name: 'Project', refIds: ['x'] }])
+  ]), [{ id: 'p', name: 'Project', refIds: ['x'], style: 'APA 7', profile: 'general' }])
 })
 
 test('merges manual Drive sync by project ID and unions reference membership', () => {
-  const local = [{ id: 'same', name: 'Paper', refIds: ['a'] }, { id: 'local', name: 'Local', refIds: [] }]
-  const remote = [{ id: 'same', name: 'Paper', refIds: ['b', 'a'] }, { id: 'remote', name: 'Remote', refIds: ['c'] }]
+  const local = [{ id: 'same', name: 'Paper', refIds: ['a'], style: 'APA 7', profile: 'general' }, { id: 'local', name: 'Local', refIds: [], style: 'APA 7', profile: 'general' }]
+  const remote = [{ id: 'same', name: 'Paper', refIds: ['b', 'a'], style: 'IEEE', profile: 'campus' }, { id: 'remote', name: 'Remote', refIds: ['c'], style: 'APA 7', profile: 'general' }]
   assert.deepEqual(mergeProjects(local, remote), [
-    { id: 'same', name: 'Paper', refIds: ['a', 'b'] },
-    { id: 'local', name: 'Local', refIds: [] },
-    { id: 'remote', name: 'Remote', refIds: ['c'] },
+    { id: 'same', name: 'Paper', refIds: ['a', 'b'], style: 'IEEE', profile: 'campus' },
+    { id: 'local', name: 'Local', refIds: [], style: 'APA 7', profile: 'general' },
+    { id: 'remote', name: 'Remote', refIds: ['c'], style: 'APA 7', profile: 'general' },
   ])
   assert.deepEqual(local[0].refIds, ['a'])
 })

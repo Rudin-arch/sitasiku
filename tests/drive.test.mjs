@@ -97,7 +97,7 @@ test('writes and reads project backups in their separate visible Drive file', as
     throw new Error(`Unexpected project Drive request ${method} ${url}`)
   }
   try {
-    const projects = [{ id: 'p1', name: 'Artikel', refIds: ['r1', 'r2'] }]
+    const projects = [{ id: 'p1', name: 'Artikel', refIds: ['r1', 'r2'], style: 'APA 7', profile: 'general' }]
     assert.equal(await readProjectsBackup('test'), null)
     await saveProjectsBackup('test', projects)
     assert.deepEqual(await readProjectsBackup('test'), projects, JSON.stringify({ stored, calls }))
