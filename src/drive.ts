@@ -1,4 +1,4 @@
-import { restoreRefs, type Ref, type Style } from './citations.ts'
+import { isStyle, restoreRefs, type Ref, type Style } from './citations.ts'
 import { restoreProjects, type Project } from './projects.ts'
 
 const base = 'https://www.googleapis.com/drive/v3/files'
@@ -116,7 +116,7 @@ export async function readBackup(token: string): Promise<DriveBackup | null> {
   const backup = data as Partial<DriveBackup>
   if (backup.version !== 1 || !Array.isArray(backup.refs) ||
     !backup.refs.every(ref => ref && typeof ref === 'object' && typeof ref.id === 'string' && typeof ref.title === 'string') ||
-    !['APA 7', 'IEEE'].includes(backup.style ?? '') || !['id', 'en'].includes(backup.lang ?? '') ||
+    !isStyle(backup.style) || !['id', 'en'].includes(backup.lang ?? '') ||
     typeof backup.profile !== 'string' || typeof backup.savedAt !== 'string') throw new Error('DRIVE_INVALID')
   return { version: 1, refs: restoreRefs(backup.refs), style: backup.style!, lang: backup.lang!, profile: backup.profile, savedAt: backup.savedAt }
 }

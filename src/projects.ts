@@ -1,6 +1,6 @@
-import type { Ref } from './citations'
+import { isStyle, type Ref, type Style } from './citations.ts'
 
-export type Project = { id: string; name: string; refIds: string[]; style?: 'APA 7' | 'IEEE'; profile?: string }
+export type Project = { id: string; name: string; refIds: string[]; style?: Style; profile?: string }
 
 export const projectStorageKey = (userId: string) => `sitasiku-projects-${userId}`
 
@@ -15,7 +15,7 @@ export function restoreProjects(value: unknown): Project[] {
     id: item.id,
     name: item.name.trim(),
     refIds: [...new Set(item.refIds)],
-    style: item.style === 'IEEE' ? 'IEEE' : 'APA 7',
+    style: isStyle(item.style) ? item.style : 'APA 7',
     profile: item.profile === 'campus' ? 'campus' : 'general',
   }))
 }

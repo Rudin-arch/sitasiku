@@ -1,4 +1,4 @@
-import { restoreRefs, type Ref, type Style } from './citations.ts'
+import { isStyle, restoreRefs, type Ref, type Style } from './citations.ts'
 import { restoreProjects, type Project } from './projects.ts'
 import { supabase } from './supabase.ts'
 
@@ -15,7 +15,7 @@ export function restoreWorkspace(value: unknown): Workspace {
   return {
     refs: restoreRefs(Array.isArray(data.refs) ? data.refs.filter((item): item is Ref => Boolean(item && typeof item === 'object' && typeof item.id === 'string' && typeof item.title === 'string')) : []),
     projects: restoreProjects(data.projects),
-    style: data.style === 'IEEE' ? 'IEEE' : 'APA 7',
+    style: isStyle(data.style) ? data.style : 'APA 7',
     lang: data.lang === 'en' ? 'en' : 'id',
     profile: data.profile === 'campus' ? 'campus' : 'general',
   }
