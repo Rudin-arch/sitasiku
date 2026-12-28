@@ -111,6 +111,7 @@ function DrivePanel({ t, account, busy, onConnect, onSave, onRestore }: { t: Tra
   return <section className={`${card} grid gap-3 p-4.5`}>
     <div className="flex flex-wrap items-center gap-2.5"><span className="grid size-10 place-items-center rounded-xl bg-indigo-100 text-brand"><Icon name="cloud" /></span><h2 className="text-lg font-bold">Google Drive</h2></div>
     <p className="text-sm leading-6 text-muted">{t('Simpan atau pulihkan referensi dan preferensi secara manual di ruang data pribadi aplikasi pada Google Drive. Login saja tidak memberikan izin Drive; beri izin saat diminta. Data lokal tidak dihapus otomatis.', 'Manually save or restore references and preferences in this app’s private Google Drive data folder. Sign-in alone does not grant Drive access; approve it when asked. Local data is never deleted automatically.')}</p>
+    <a href="/privasi.html" className="w-fit text-sm font-semibold text-brand underline">{t('Kebijakan privasi', 'Privacy policy')}</a>
     <div className="flex flex-wrap gap-2">{account ? <><Button disabled={busy} onClick={onSave}><Icon name="cloud" size={17} />{t('Simpan ke Drive', 'Save to Drive')}</Button><Button disabled={busy} onClick={onRestore}>{t('Pulihkan dari Drive', 'Restore from Drive')}</Button></> : <Button disabled={busy} onClick={onConnect}>{t('Masuk untuk memakai Drive', 'Sign in to use Drive')}</Button>}</div>
   </section>
 }
